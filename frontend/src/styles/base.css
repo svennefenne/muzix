@@ -2161,6 +2161,12 @@ button.lyr:hover { color: var(--lyr-now); text-decoration: underline; text-decor
 
 /* admin → upload → audiobooks (pages/admin/BookUploads.tsx) */
 .upload-kind { margin-bottom: 14px; }
+/* the upload panel's switches: duplicates looked for before, the best copy kept, the other deleted */
+.upload-switches { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 18px; }
+.panel-head:has(.upload-switches) { flex-wrap: wrap; }
+/* an album the library had already: its name, and what became of the two copies under it, in full */
+.upload-kept-name, .upload-kept-why { display: block; min-width: 0; }
+.upload-kept-why { font-size: 12px; line-height: 1.35; margin-top: 2px; overflow-wrap: anywhere; }
 .bk-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
 .bk-row > .art { width: 48px; }
 .bk-title { display: block; font-weight: 700; color: var(--text); }

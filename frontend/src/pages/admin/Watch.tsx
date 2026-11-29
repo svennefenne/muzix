@@ -28,6 +28,7 @@ interface Watched {
   recent: {
     id: number; name: string; key: string; status: string; error: string; match: string; duplicate: boolean; removed: boolean;
     replaced: number; aside: number; albums: { artist: string; album: string; songs: number; match: string }[]; finished_at: string | null;
+    kept?: Pick<Kept, "verdict" | "done">[];
   }[];
 }
 
@@ -35,7 +36,37 @@ interface Watched {
 export type Only = "" | "bandcamp" | "audiobooks";
 const LABEL: Record<Only, string> = { "": "Watch folder", bandcamp: "Watch folder · Bandcamp only", audiobooks: "Watch folder · Audiobooks" };
 
+/** An album the library had already, judged by its files (organize/keep.py): what the two copies are, and what
+ * became of the one that came ("aside": in _Duplicates for the admin) or of the library's ("replaced"). */
+export interface Kept {
+  verdict: "identical" | "worse" | "better" | "mixed";
+  done: "deleted" | "duplicates" | "replaced" | "aside";
+  artist: string; album: string;
+  ours: string; theirs: string;           // "FLAC 16-bit/44.1 kHz", "MP3 320 kbps": the one that came, the library's
+  more: string[]; lacks: string[];        // songs only the one that came has; the library's only
+  where: string;                          // where the other copy went ("" deleted)
+}
+
+function lacking(k: Kept) {
+  if (k.lacks.length && k.more.length) return "each has songs the other lacks";
+  const some = (titles: string[]) => `${titles.slice(0, 3).join(", ")}${titles.length > 3 ? ", …" : ""}`;
+  return k.lacks.length ? `this one lacks ${k.lacks.length} of the library's songs (${some(k.lacks)})`
+    : `the library's lacks ${k.more.length} of its songs (${some(k.more)})`;
+}
+
+/** What became of an album the library had already, in a badge and words. */
+export function keptText(k: Kept): { badge: string; text: string } {
+  const vs = `${k.ours} against the library's ${k.theirs}`;
+  if (k.done === "replaced") return { badge: "Better copy", text: `${vs}: filed in its place; the library's copy ${k.where ? `→ ${k.where}` : "deleted"}` };
+  if (k.done === "deleted") return k.verdict === "identical" ? { badge: "The same", text: "the library has the very same: left out" }
+    : { badge: "Worse copy", text: `${vs}: deleted` };
+  if (k.done === "duplicates") return k.verdict === "mixed" ? { badge: "Both kept", text: `${vs}, ${lacking(k)}: → ${k.where || "Duplicates"}` }
+    : { badge: "Worse copy", text: `${vs}: → ${k.where || "Duplicates"}` };
+  return { badge: "Both kept", text: `${vs}, ${lacking(k)}` };
+}
+
 interface Why {
+  kept?: Kept[];                          // judged by its files: the better copy lacks songs the other has
   songs: number;                          // of how many (0: set aside before this was kept)
   found: { song: string; why: string; title: string; artist: string; album: string; format: string; folder: string }[];
   replaces: string[];                     // the library's albums filing it in their place puts aside
@@ -54,6 +85,19 @@ function matched(albums: Watched["recent"][number]["albums"], match: string) {
   const parts = [n("musicbrainz") && `${n("musicbrainz")} matched on MusicBrainz`, n("bandcamp") && `${n("bandcamp")} on Bandcamp`,
                  n("none") && `${n("none")} filed as their tags say`, n("own") && `${n("own")} own compilations`].filter(Boolean);
   return `${albums.length} albums${parts.length ? `: ${parts.join(", ")}` : ""}`;
+}
+
+/** "in place of the library's worse copy", "left out: the library has the very same"... for each album judged. */
+function keptSummary(kept: Pick<Kept, "verdict" | "done">[]) {
+  const n = (done: Kept["done"], verdict?: Kept["verdict"]) =>
+    kept.filter((k) => k.done === done && (!verdict || k.verdict === verdict)).length;
+  const say = (count: number, one: string, many: string) => (count ? (count === 1 ? one : `${count} ${many}`) : "");
+  return [
+    say(n("replaced"), "in place of the library's worse copy", "in place of the library's worse copies"),
+    say(n("deleted", "identical"), "left out: the library has the very same", "left out: the library has the very same"),
+    say(n("deleted", "worse"), "worse than the library's: deleted", "worse than the library's: deleted"),
+    say(n("duplicates", "worse"), "worse than the library's: into Duplicates", "worse than the library's: into Duplicates"),
+  ].filter(Boolean);
 }
 
 /** The watch folders of these kinds (the music ones on the upload page's Music side, the audiobook one on its
@@ -93,7 +137,8 @@ export function WatchFolder({ kinds = ["", "bandcamp"] }: { kinds?: Only[] }) {
                 const busy = r.status === "queued" || r.status === "running";
                 const text = busy ? "Being filed…" : r.status === "failed" ? r.error || "Couldn't be filed"
                   : r.duplicate ? "Set aside as a duplicate"
-                  : [matched(r.albums, r.match), r.replaced && "the library's copy put aside in Duplicates",
+                  : [r.albums.length > 0 && matched(r.albums, r.match), ...keptSummary(r.kept ?? []),
+                     r.replaced && "the library's copy put aside in Duplicates",
                      r.aside && `${r.aside} the library has set aside in _Duplicates`,
                      r.removed && "deleted from the computer"].filter(Boolean).join(" · ");
                 return (
@@ -258,7 +303,9 @@ function Duplicate({ name, why, trash, computer, onFile, onThrowAway }: {
   const show = useMenu((s) => s.show);
   const [open, setOpen] = useState(false);
   const found = why?.found ?? [];
+  const kept = why?.kept?.[0];
   const summary = !why ? "In _Duplicates: the library seems to have it already"
+    : kept ? `The library has it: ${keptText(kept).text}`
     : `${found.length}${why.songs ? ` of its ${why.songs}` : ""} song${(why.songs || found.length) === 1 ? "" : "s"} seem${found.length === 1 ? "s" : ""} to be in the library already`;
   const replaces = why?.replaces ?? [];
   const base = (f: string) => f.split("/").pop() || f;

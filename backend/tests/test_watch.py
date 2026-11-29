@@ -98,7 +98,7 @@ def test_taken_once_it_stays_as_it_is(folder, monkeypatch):
 
 def filed(calls, gone=True, albums=None):
     """file_music as beets does it: the music moved out of the folder, and the albums as filed."""
-    def fake(ctx, source, batch, autotag=None, search_id="", duplicate=False, bandcamp_tags=None, bandcamp_only=False):
+    def fake(ctx, source, batch, autotag=None, search_id="", duplicate=False, bandcamp_tags=None, bandcamp_only=False, moved=None):
         calls.append({"source": source, "autotag": autotag, "search_id": search_id, **({"duplicate": True} if duplicate else {}),
                       **({"bandcamp_tags": bandcamp_tags} if bandcamp_tags else {}),
                       **({"bandcamp_only": True} if bandcamp_only else {})})
@@ -646,7 +646,7 @@ def test_why_an_artists_albums_were_set_aside_and_what_was_filed_says_so():
         assert why["zyx-band"]["songs"] == 2
         assert why["zyx-band"]["found"][0]["song"] == "1. A.mp3"
         assert why["zyx-band"]["found"][0]["folder"] == "/music/Rock/Zyx Band/Zyx Band - 2020 - Known One"
-        assert why["Old One"] == {"songs": 0, "replaces": [], "found": []}
+        assert why["Old One"] == {"songs": 0, "replaces": [], "kept": [], "found": []}
         assert next(r for r in api._recent(s) if r["name"] == "zyx-band")["aside"] == 1
 
 
@@ -827,3 +827,101 @@ def test_a_books_loose_files_on_the_server_gathered_into_a_folder_of_their_own(f
     pipeline.import_books_watched(Ctx(), HP, f"server:{root}", parts=names)
     assert seen == [(HP, names, True)]
     assert sorted(p.name for p in (root / "_Failed" / HP).iterdir()) == names and not (root / names[0]).exists()
+
+
+# ---------------------------------------------------------------- the better copy kept (organize/keep.py, 2026-11-29)
+
+def _judged(verdict, lib_album="", **more):
+    """keep.judge's word on every album: `verdict`, the library's copy in `lib_album`."""
+    v = {"verdict": verdict, "album_id": 7, "folder": str(lib_album), "tracks": [], "pairs": [], "artist": "Zyx Band",
+         "album": "Qwerty Songs", "ours": "FLAC 16-bit/44.1 kHz", "theirs": "MP3 320 kbps", "songs": 2,
+         "library_songs": 2, "more": [], "lacks": [], **more}
+    return lambda paths, s, context="": dict(v)
+
+
+@pytest.fixture
+def lib(tmp_path_factory):
+    """The library, with Zyx Band's Qwerty Songs in it."""
+    from muzix.models import Root
+    root = tmp_path_factory.mktemp("lib")
+    old = root / "Rock" / "Zyx Band" / QWERTY
+    old.mkdir(parents=True)
+    (old / "1. Opening Qwerty.mp3").write_bytes(b"old")
+    with db.session() as s:
+        s.add(Root(path=str(root), kind="music"))
+        s.commit()
+    was = {k: settings.get(k) for k in ("upload_keep_best", "upload_delete_worse")}
+    yield root, old
+    settings.set_many(was)
+    with db.session() as s:
+        s.query(Root).filter(Root.path == str(root)).delete()
+        s.commit()
+
+
+def test_a_better_copy_takes_the_librarys_place(folder, lib, monkeypatch):
+    root, _ = folder
+    library, old = lib
+    album(root)
+    carried = []
+    monkeypatch.setattr(watch.duplicates, "check", lambda files, s: {"found": [], "skip": []})
+    monkeypatch.setattr(watch.keep, "judge", _judged("better", old))
+    monkeypatch.setattr(watch.keep, "carry", lambda v, went, aside="": carried.append(aside) or 2)
+    monkeypatch.setattr(watch, "match", lambda songs, name, ctx=None, sources=watch.SOURCES: ("none", "", None))
+    calls = []
+    monkeypatch.setattr(watch.importer, "file_music", filed(calls))
+    got = watch.import_watched(Ctx(), QWERTY, f"server:{root}")
+    aside = library / "Duplicates" / "Zyx Band" / QWERTY
+    assert len(calls) == 1 and "duplicate" not in calls[0] and carried == [str(aside)]
+    assert (aside / "1. Opening Qwerty.mp3").read_bytes() == b"old" and not old.exists()
+    assert got["kept"][0]["done"] == "replaced" and got["kept"][0]["where"] == str(aside) and "replaced" not in got
+
+    # with full auto, the library's copy deleted
+    settings.set_many({"upload_delete_worse": True})
+    old.mkdir(parents=True)
+    (old / "1. Opening Qwerty.mp3").write_bytes(b"old")
+    shutil.rmtree(library / "Duplicates")
+    album(root)
+    got = watch.import_watched(Ctx(), QWERTY, f"server:{root}")
+    assert got["kept"][0]["done"] == "replaced" and not (library / "Duplicates").exists()
+
+
+def test_a_worse_copy_goes_to_duplicates_and_with_full_auto_is_deleted(folder, lib, monkeypatch):
+    root, _ = folder
+    library, old = lib
+    album(root)
+    comp = Computer(root)
+    calls = _from_a_computer(monkeypatch, comp)
+    monkeypatch.setattr(watch.keep, "judge", _judged("worse", old))
+    got = watch.import_watched(Ctx(), QWERTY, comp.key)
+    assert calls[0].get("duplicate") and got["kept"][0]["done"] == "duplicates" and got["removed"]
+
+    # full auto: nothing filed, deleted on the computer; the very same is, whatever the settings
+    for verdict, delete in (("worse", True), ("identical", False)):
+        settings.set_many({"upload_delete_worse": delete})
+        album(root)
+        calls.clear()
+        monkeypatch.setattr(watch.keep, "judge", _judged(verdict, old))
+        got = watch.import_watched(Ctx(), QWERTY, comp.key)
+        assert not calls and got["kept"][0]["done"] == "deleted" and got["removed"]
+        assert not (root / QWERTY).exists() and not (root / "_Done").exists()
+    assert (old / "1. Opening Qwerty.mp3").exists()          # the library's stays
+
+
+def test_a_better_copy_lacking_songs_is_set_aside_for_the_admin(folder, lib, monkeypatch):
+    root, _ = folder
+    library, old = lib
+    album(root)
+    monkeypatch.setattr(watch.duplicates, "check", lambda files, s: {"found": [], "skip": []})
+    monkeypatch.setattr(watch.keep, "judge", _judged("mixed", old, lacks=["Middle"]))
+    monkeypatch.setattr(watch.importer, "file_music", lambda *a, **k: pytest.fail("not filed"))
+    got = watch.import_watched(Ctx(), QWERTY, f"server:{root}")
+    assert got["duplicate"] and got["kept"][0]["lacks"] == ["Middle"]
+    assert (root / "_Duplicates" / QWERTY / "1. Opening Qwerty.mp3").exists() and (old / "1. Opening Qwerty.mp3").exists()
+
+    # "Keep the best copy" off: by the songs' names, as before
+    settings.set_many({"upload_keep_best": False})
+    album(root)
+    monkeypatch.setattr(watch.keep, "judge", lambda *a, **k: pytest.fail("not judged"))
+    monkeypatch.setattr(watch.duplicates, "check", lambda files, s: {"found": [{"path": f[0], "why": "same"} for f in files], "skip": []})
+    got = watch.import_watched(Ctx(), QWERTY, f"server:{root}")
+    assert got["duplicate"] and "kept" not in got

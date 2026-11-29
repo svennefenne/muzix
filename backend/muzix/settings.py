@@ -106,6 +106,15 @@ SCHEMA: list[Spec] = [
     Spec("upload_check_duplicates", "bool", True, "Uploads", "Check for duplicates",
          "Before files go up: the same file uploaded before or waiting to be imported, and songs the "
          "library seems to have already (by title, with the artist or album in the file or folder names)."),
+    Spec("upload_keep_best", "bool", True, "Uploads", "Keep the best copy",
+         "An album the library has already (the same artist and album, at least half the songs alike by title and "
+         "by length within 2 s), uploaded or put in the watch folder: the better copy is kept in the library (lossless "
+         "before lossy, then bit depth and sample rate, then bitrate, then more songs), the other goes to the "
+         "library's Duplicates folder. One that's the very same is left out. When the better copy lacks songs the "
+         "other has, both are kept for you to decide."),
+    Spec("upload_delete_worse", "bool", False, "Uploads", "Delete the other copy",
+         "Full auto: the worse copy is deleted instead of going to the Duplicates folder. Never when each copy has "
+         "songs the other lacks."),
     # the watch folder (watch.py): set on the admin page's upload area, not in the settings form
     Spec("watch_folder", "str", "", "Watch folder", "Watch folder",
          "Albums put here are filed into the library by themselves. Empty: none."),

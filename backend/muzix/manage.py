@@ -778,6 +778,45 @@ def _rekey(s, alb: Album, first: Track, title: str):
         alb.key, alb.folder, alb.title = key, os.path.dirname(first.path), title
 
 
+def take_over(pairs: list[tuple[int, str]]) -> int:
+    """A better copy of an album filed in place of the library's (organize/keep.py): each of the library's songs
+    (its track id) read from its file in the new copy (path), so its id stays, and with it its likes, playlists and
+    plays; its album keyed for the new folder, so the album's id, cover, likes and edits stay too. How many songs."""
+    if not pairs:
+        return 0
+    with db.session() as s:
+        roots = list(s.scalars(select(Root).where(Root.kind == "music")))
+        done: list[tuple[Root, Track, str]] = []
+        for tid, path in pairs:
+            t = s.get(Track, tid)
+            root = next((r for r in roots if path.startswith(r.path.rstrip("/") + "/")), None)
+            if t is None or root is None or not os.path.exists(path):
+                continue
+            # a scan may have read the new file meanwhile, as a song of its own: the library's takes its place
+            s.execute(delete(Track).where(Track.path == path, Track.id != tid))
+            t.path, t.root_id = path, root.id
+            done.append((root, t, path))
+        s.flush()
+        albums = {t.album_id for _, t, _ in done if t.album_id}
+        for aid in albums:
+            alb = s.get(Album, aid)
+            first = next(t for _, t, _ in done if t.album_id == aid)
+            rows = scanner.read_file(first.path, first.kind)
+            title = (rows[0]["album"] if rows else "") or os.path.basename(os.path.dirname(first.path))
+            if alb is not None:
+                _rekey(s, alb, first, title)
+        s.flush()
+        resolver = scanner.Resolver()
+        for root in {r.id: r for r, _, _ in done}.values():
+            _reread(s, root, [(t.id, t.subsong, p) for r, t, p in done if r.id == root.id], resolver)
+        s.flush()
+        s.expire_all()
+        ids = [t.id for _, t, _ in done]
+        _summarize(s, albums | set(s.scalars(select(Track.album_id).where(Track.id.in_(ids), Track.album_id.is_not(None)))))
+        s.commit()
+    return len(done)
+
+
 def _summarize(s, album_ids: set[int]):
     """An album's own fields from its tracks, and its artist's genre, as finish_scan works them out."""
     artists = set()

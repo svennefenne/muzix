@@ -79,7 +79,10 @@ def _why(db: Session, names: list[str], key: str = "") -> dict[str, dict]:
             continue
         r = r if r.get("duplicate") else r["aside"]         # set aside whole, or some of its albums
         found = r.get("found") or []
-        out[name] = {"songs": r.get("songs") or 0, "replaces": watch.replaced(found),
+        kept = r.get("kept") or []          # judged by their files (organize/keep.py): the better copy lacks songs
+        replaces = watch.replaced(found)
+        replaces += [k["folder"] for k in kept if k.get("own") and k.get("folder") and k["folder"] not in replaces]
+        out[name] = {"songs": r.get("songs") or 0, "replaces": replaces, "kept": kept,
                      "found": [{"song": os.path.basename(f.get("path") or ""), "why": f.get("why", ""),
                                 **{k: (f.get("match") or {}).get(k, "") for k in ("title", "artist", "album", "format")},
                                 "folder": watch._album_folder((f.get("match") or {}).get("path") or "") if f.get("match") else ""}
@@ -100,6 +103,7 @@ def _recent(db: Session) -> list[dict]:
                        "match": (got.pop() if len(got) == 1 else "mixed") if got else r.get("match", ""),
                        "duplicate": bool(r.get("duplicate")), "removed": bool(r.get("removed")),
                        "replaced": len(r.get("replaced") or []), "aside": len((r.get("aside") or {}).get("albums") or []),
+                       "kept": [{k: x.get(k) for k in ("verdict", "done")} for x in r.get("kept") or []],
                        "albums": albums, "finished_at": iso(j.finished_at)})
     return recent
 

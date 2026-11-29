@@ -225,6 +225,11 @@ def filed(r: dict, db: Session) -> list[dict]:
     return out
 
 
+def _within(path: str, root: str) -> str:
+    """A path in the music upload folder, from it: "Duplicates/Zyx Band/Zyx Band - 2021 - Qwerty Songs (2)"."""
+    return os.path.relpath(path, root) if root and path.startswith(root.rstrip("/") + "/") else path
+
+
 @router.get("/imports")
 def imports(limit: int = 8, db: Session = Depends(get_db, scope="function")):
     """The latest imports, uploaded or from the watch folder (watch.py), with where their albums were filed."""
@@ -237,6 +242,8 @@ def imports(limit: int = 8, db: Session = Depends(get_db, scope="function")):
                     "duplicate": bool(r.get("duplicate")),
                     "message": job.message, "progress": job.progress, "started_at": iso(job.started_at),
                     "finished_at": iso(job.finished_at), "music": r.get("music"), "vgm": r.get("vgm"),
+                    "kept": [{**k, "where": _within(k.get("where") or "", r.get("music_root") or "")}
+                             for k in r.get("kept") or []],
                     "vgm_folder": r.get("vgm_folder") or "", "albums": albums, "left": r.get("left") or []})
     return out
 

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Activity, Blocks, ChartColumn, Disc3, EyeOff, FileQuestion, FolderOpen, Gamepad2, HardDrive, History, Image as ImageIcon, Library, ListMusic, Network, Plus, RefreshCw, Save, Settings2, Share2, Tags as TagsIcon, Trash2, Upload, Users, X } from "lucide-react";
+import { Activity, Blocks, ChartColumn, CopyCheck, Disc3, EyeOff, FileQuestion, FolderOpen, Gamepad2, HardDrive, History, Image as ImageIcon, Library, ListMusic, Network, Plus, RefreshCw, Save, Settings2, Share2, Tags as TagsIcon, Trash2, Upload, Users, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { create } from "zustand";
@@ -20,7 +20,7 @@ import { LibraryNetwork } from "./Network";
 import { Tags } from "./Tags";
 import { AdminUsers } from "./Users";
 import { BookPanels } from "./BookUploads";
-import { WatchFolder } from "./Watch";
+import { keptText, type Kept, WatchFolder } from "./Watch";
 
 interface Root { id: number; path: string; kind: string; name: string; enabled: boolean; upload_target: boolean; excludes: string[]; items: number; exists: boolean; writable: boolean; last_scan: string | null }
 interface Status {
@@ -241,6 +241,7 @@ interface ImportDone {
   music: number | null; vgm: number | null; vgm_folder: string; left: string[];
   watched: string;          // from the watch folder: what was put there; "" for an upload
   duplicate: boolean;       // the watch folder set it aside, as the library seems to have it
+  kept: (Kept & { folder: string })[];   // albums the library had already: what became of them (organize/keep.py)
   albums: { artist: string; album: string; year: number; songs: number; where: string; album_id: number | null;
             match: "musicbrainz" | "bandcamp" | "none" | "own" | "" }[];
 }
@@ -335,10 +336,14 @@ function RecentImports() {
       <div className="panel-head"><div className="h3">Imported lately</div><span className="dim">where each album went</span></div>
       <div className="list">
         {done.map((i) => {
-          const songs = i.albums.reduce((n, a) => n + a.songs, 0);
-          const counted = i.albums.length
-            ? [`${i.albums.length} ${i.albums.length === 1 ? "album" : "albums"}`, `${songs} ${songs === 1 ? "song" : "songs"}`]
-            : i.music ? [`${i.music} music ${i.music === 1 ? "file" : "files"}`] : [];
+          // what went into the library's Duplicates folder (not read into the library) is told of by what was kept
+          const kept = i.kept ?? [];
+          const albums = i.albums.filter((a) => !(a.where.startsWith("Duplicates/") && kept.some((k) => k.where === a.where)));
+          const songs = albums.reduce((n, a) => n + a.songs, 0);
+          const counted = albums.length
+            ? [`${albums.length} ${albums.length === 1 ? "album" : "albums"}`, `${songs} ${songs === 1 ? "song" : "songs"}`]
+            : i.music && !kept.length ? [`${i.music} music ${i.music === 1 ? "file" : "files"}`] : [];
+          if (kept.length) counted.push(`${kept.length} ${kept.length === 1 ? "album" : "albums"} the library had already`);
           if (i.vgm) counted.push(`${i.vgm} chiptune and tracker ${i.vgm === 1 ? "file" : "files"}`);
           return (
             <div key={i.id} className="list-row upload-batch">
@@ -354,9 +359,20 @@ function RecentImports() {
                   </div>
                 </div>
               </div>
-              {(i.albums.length > 0 || i.vgm || i.left.length > 0) && (
+              {(albums.length > 0 || kept.length > 0 || i.vgm || i.left.length > 0) && (
                 <ul className="upload-contents">
-                  {i.albums.map((a) => (
+                  {kept.map((k, n) => {
+                    const t = keptText(k);
+                    return (
+                      <li key={`kept-${n}`}>
+                        <CopyCheck size={15} aria-hidden />
+                        <span className="grow"><span className="ellipsis upload-kept-name"><b>{k.album}</b> <span className="dim">{k.artist}</span></span>
+                          <span className="faint upload-kept-why">{t.text}</span></span>
+                        <span className="badge">{t.badge}</span>
+                      </li>
+                    );
+                  })}
+                  {albums.map((a) => (
                     <li key={a.where}>
                       <Disc3 size={15} aria-hidden />
                       <span className="grow ellipsis"><b>{a.album}</b> <span className="dim">{a.artist}</span>{" "}
@@ -604,7 +620,17 @@ function UploadArea() {
   const checking = useUpload((s) => s.checking);
   const review = useUpload((s) => s.review);
   const settings = useQuery({ queryKey: ["admin-settings"], queryFn: () => api.get<SettingSpec[]>("/api/admin/settings") });
-  const checkOn = settings.data?.find((x) => x.key === "upload_check_duplicates")?.value !== false;
+  const setting = (key: string, fallback: boolean) => {
+    const v = settings.data?.find((x) => x.key === key)?.value;
+    return v === undefined ? fallback : v !== false;
+  };
+  const checkOn = setting("upload_check_duplicates", true);
+  const bestOn = setting("upload_keep_best", true);
+  const deleteOn = setting("upload_delete_worse", false);
+  const put = async (key: string, v: boolean) => {
+    await api.put("/api/admin/settings", { [key]: v });
+    settings.refetch();
+  };
   const batches = useQuery({ queryKey: ["batches"], queryFn: () => api.get<Batch[]>("/api/upload/batches"), refetchInterval: 3000 });
   const fileInput = useRef<HTMLInputElement>(null);
   const dirInput = useRef<HTMLInputElement>(null);
@@ -635,14 +661,26 @@ function UploadArea() {
       <section className="panel">
         <div className="panel-head">
           <div><div className="kicker">Upload</div><div className="h3">{books ? "Add audiobooks to the library" : "Add music to the library"}</div></div>
-          {!books && <label className="row-actions dim" style={{ gap: 8 }}
-                 data-tip="Before files go up, look for ones uploaded before or still waiting to be imported, and for songs the library seems to have already (same title, with the artist or album in the file or folder names). You choose what to skip.">
-            <Switch checked={checkOn} onChange={async (v) => {
-              await api.put("/api/admin/settings", { upload_check_duplicates: v });
-              settings.refetch();
-            }} />
-            Check for duplicates
-          </label>}
+          {!books && <div className="upload-switches">
+            <label className="row-actions dim" style={{ gap: 8 }}
+                   data-tip="Before files go up, look for ones uploaded before or still waiting to be imported, and for songs the library seems to have already (same title, with the artist or album in the file or folder names). You choose what to skip.">
+              <Switch checked={checkOn} onChange={(v) => put("upload_check_duplicates", v)} />
+              Check for duplicates
+            </label>
+            <label className="row-actions dim" style={{ gap: 8 }}
+                   data-tip="An album the library has already (same artist and album, most songs alike by title and by length within 2 s), uploaded or put in the watch folder: the better copy stays in the library (lossless before lossy, then bit depth and sample rate, then bitrate, then more songs), the other goes to the library's Duplicates folder. The very same is left out. When the better one lacks songs the other has, both are kept.">
+              <Switch checked={bestOn} onChange={(v) => put("upload_keep_best", v)} />
+              Keep the best copy
+            </label>
+            {bestOn && <label className="row-actions dim" style={{ gap: 8 }}
+                   data-tip="Full auto: the worse copy is deleted instead of going to the Duplicates folder. Never when each copy has songs the other lacks.">
+              <Switch checked={deleteOn} onChange={(v) => {
+                if (v && !confirm("Delete the worse copy of an album for good, the library's or the one that came, instead of moving it to the Duplicates folder?")) return;
+                put("upload_delete_worse", v);
+              }} />
+              Delete the other copy
+            </label>}
+          </div>}
         </div>
         {/* drops are caught by the whole admin page (Admin below) */}
         <div className="dropzone" onClick={() => fileInput.current?.click()}>

@@ -10,9 +10,11 @@ import itertools
 import logging
 import os
 import re
+import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
@@ -22,6 +24,24 @@ from .meta import chip, tags
 from .models import Album, Artist, Root, TagOverride, Track
 
 log = logging.getLogger("muzix.scan")
+
+_held: set[int] = set()         # songs whose files are away a while (holding): a scan meanwhile doesn't drop them
+_held_lock = threading.Lock()
+
+
+@contextmanager
+def holding(ids):
+    """Songs a better copy of their album is taking the place of (organize/keep.py): their files are put aside before
+    the new ones are filed, and a scan meanwhile would drop their rows, and with them their likes, playlists and
+    plays, before the new files are read into them (manage.take_over)."""
+    ids = set(ids)
+    with _held_lock:
+        _held.update(ids)
+    try:
+        yield
+    finally:
+        with _held_lock:
+            _held.difference_update(ids)
 COVER_NAMES = ("cover", "folder", "front", "album", "albumart", "art", "artwork")
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
 BATCH = 200
@@ -288,8 +308,11 @@ def scan_root(ctx, root: Root, full: bool, base=0.0, span=1.0, playlists: list |
     finally:
         reader.close()
 
+    with _held_lock:
+        held = set(_held)
     with db.session() as s:
-        gone = s.execute(delete(Track).where(Track.root_id == root.id, Track.seen_scan != gen))
+        gone = delete(Track).where(Track.root_id == root.id, Track.seen_scan != gen)
+        gone = s.execute(gone.where(Track.id.not_in(held)) if held else gone)
         stats["removed"] = gone.rowcount or 0
         s.execute(update(Root).where(Root.id == root.id).values(last_scan=func.now()))
     ctx.log(f"  +{stats['added']} ~{stats['updated']} -{stats['removed']}")

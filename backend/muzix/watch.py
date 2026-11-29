@@ -13,7 +13,12 @@ each file checked whole as it comes; once the library has every one of its songs
 deleted there (2026-11-12, the admin's choice: the library has it), else it goes to _Done. On the server,
 what's left (covers, .cue, .nfo, .log) goes to _Done/<album>.
 
-An album at least half of whose songs the library seems to have already goes to _Duplicates/<album>; with
+An album the library has already (organize/keep.py: the same artist and album, at least half the songs alike by
+title and length) is judged by its files once they're here (2026-11-29): the very same is left out, a worse copy
+goes to the library's Duplicates folder (with full auto, deleted), a better one takes the library's place (the
+library's to Duplicates, or deleted; its songs' likes and plays stay); when the better one lacks songs the other
+has, it goes to _Duplicates/<album> for the admin. With "Keep the best copy" off, or files that can't be read, an
+album at least half of whose songs the library seems to have by their names goes to _Duplicates/<album>; with
 fewer it's filed as any album. From _Duplicates the admin sees why (the songs and what they're like in the
 library) and files it anyway: into the library's Duplicates/<artist>/<album> (2) beside its other copies, as
 an album of its own, or in place of the library's copy, which goes to Duplicates instead; or throws it away
@@ -33,17 +38,18 @@ import shutil
 import threading
 import time
 from collections import Counter
+from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 import httpx
 from sqlalchemy import select
 
-from . import db, enrich, env, formats, jobs, providers, settings, tunnel
+from . import db, enrich, env, formats, jobs, providers, scanner, settings, tunnel
 from .meta import tags, tagwrite
 from .models import Job, Peer, Root
 from .audiobook.group import book_of
-from .organize import compilation, duplicates, importer
+from .organize import compilation, duplicates, importer, keep
 
 log = logging.getLogger(__name__)
 
@@ -454,20 +460,8 @@ def replaced(found: list[dict]) -> list[str]:
 
 
 def _aside(folder: str) -> str:
-    """A library album into the library's Duplicates/<artist>/<album> (2) and on (as the musicorg plugin names
-    them), which the library doesn't scan: its place is for the copy replacing it."""
-    with db.session() as s:
-        roots = [r.path for r in s.scalars(select(Root).where(Root.kind == "music"))]
-    root = next((r for r in roots if folder.startswith(r.rstrip("/") + "/")), None)
-    parts = os.path.relpath(folder, root).split(os.sep) if root else []
-    if root is None or len(parts) < 2 or parts[0] == DUPES:
-        raise RuntimeError(f"{folder} isn't an album in the library")
-    dest, n = os.path.join(root, DUPES, parts[-2], parts[-1]), 2
-    while os.path.lexists(dest):
-        dest, n = os.path.join(root, DUPES, parts[-2], f"{parts[-1]} ({n})"), n + 1
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    shutil.move(folder, dest)
-    return dest
+    """A library album into the library's Duplicates/<artist>/<album> (2) and on (keep.put_aside)."""
+    return keep.put_aside(folder)
 
 
 @jobs.job("import_watched")
@@ -482,58 +476,49 @@ def import_watched(ctx: jobs.JobContext, name: str, key: str, held: str = "", ho
         raise ValueError(f"not a way to file it: {how}")
     out: dict = {"name": name}
     duplicate = held == "_Duplicates" and how in ("", "duplicates")     # beside the library's copy, in Duplicates
+    best = not held and bool(settings.get("upload_keep_best"))         # the better copy kept (organize/keep.py)
+    delete = bool(settings.get("upload_delete_worse"))
     batch = _batch()
     work = env.UPLOAD_DIR / batch
-    moved: list[tuple[str, str]] = []       # the library's copies put aside for this one (how="replace")
-    try:
-        if not held:
-            files = where.entries().get(name)
-            if files is None:
-                return {**out, "gone": True}
-            music = [(rel, size) for rel, size, _ in files if formats.family(rel) in MUSIC]
-            if music:
-                with db.session() as s:
-                    found = duplicates.check(music, s)["found"]
-                if found:
+    moved: list[tuple[str, str]] = []       # the library's copies put aside for this one, put back if it fails
+    with ExitStack() as stack:              # the library's songs held while a better copy of their album is filed
+        try:
+            found: list[dict] = []
+            if not held:
+                files = where.entries().get(name)
+                if files is None:
+                    return {**out, "gone": True}
+                music = [(rel, size) for rel, size, _ in files if formats.family(rel) in MUSIC]
+                if music:
+                    with db.session() as s:
+                        found = duplicates.check(music, s)["found"]
+                if found and not best:      # by their names alone
                     music, found = _set_aside(ctx, where, name, music, found, out)
-                if found and 2 * len(found) >= len(music):
-                    where.move(name, "", "_Duplicates")
-                    ctx.log(f"{len(found)} of its {len(music)} songs seem to be in the library already: set aside in _Duplicates")
-                    return {**out, "duplicate": True, "songs": len(music), "found": found[:40]}
-                if found:
-                    ctx.log(f"{len(found)} of its {len(music)} songs seem to be in the library already, fewer than half: "
-                            "filed as any album")
-        if how == "replace":
-            files = where.entries(held).get(name) or []
-            music = [(rel, size) for rel, size, _ in files if formats.family(rel) in MUSIC]
-            with db.session() as s:
-                old = replaced(duplicates.check(music, s)["found"])
-            for f in old:       # first, so the new one takes their place
-                moved.append((f, _aside(f)))
-                ctx.log(f"the library's {f} put aside in {moved[-1][1]}")
-        folder = where.fetch(name, held, work)
-        if folder.is_file():        # a song by itself: in a folder of its own, as beets files albums
-            (work / folder.stem).mkdir(parents=True, exist_ok=True)
-            folder = Path(shutil.move(str(folder), str(work / folder.stem / folder.name))).parent
-        paths = [Path(r) / f for r, _, fs in os.walk(folder) for f in fs]
-        music_paths = [p for p in paths if formats.family(p.name) in MUSIC]
-        chips = [p for p in paths if formats.family(p.name) not in (None, *MUSIC)]
-        if not music_paths and not chips:
-            raise RuntimeError("there's no music in it")
-        if chips:
-            out["vgm_folder"] = _file_chips(ctx, chips, folder, name)
-        if music_paths and held == OWN:
-            made = compilation.make(folder)
-            ctx.log(f"an own compilation: its {made['songs']} songs as {compilation.VA} - {made['album']}")
-            out.update(importer.file_music(ctx, folder, batch, autotag=False, own=True))
-            for a in out.get("albums") or []:
-                a["match"] = "own"
-            out["match"] = "own"
-        elif music_paths:
-            albums = _albums_in(folder, music_paths)
+                    if found and 2 * len(found) >= len(music):
+                        where.move(name, "", "_Duplicates")
+                        ctx.log(f"{len(found)} of its {len(music)} songs seem to be in the library already: set aside in _Duplicates")
+                        return {**out, "duplicate": True, "songs": len(music), "found": found[:40]}
+                    if found:
+                        ctx.log(f"{len(found)} of its {len(music)} songs seem to be in the library already, fewer than half: "
+                                "filed as any album")
+            folder = where.fetch(name, held, work)
+            single = folder.is_file()
+            if single:      # a song by itself: in a folder of its own, as beets files albums
+                (work / folder.stem).mkdir(parents=True, exist_ok=True)
+                folder = Path(shutil.move(str(folder), str(work / folder.stem / folder.name))).parent
+            paths = [Path(r) / f for r, _, fs in os.walk(folder) for f in fs]
+            music_paths = [p for p in paths if formats.family(p.name) in MUSIC]
+            chips = [p for p in paths if formats.family(p.name) not in (None, *MUSIC)]
+            if not music_paths and not chips:
+                raise RuntimeError("there's no music in it")
+            if chips:
+                out["vgm_folder"] = _file_chips(ctx, chips, folder, name)
+
             only = where.only == "bandcamp"         # a Bandcamp-only folder: no MusicBrainz, beets' either; its genre
                                                     # Bandcamp's tags' alone
             bandcamp, tags = set(), {}              # Bandcamp's albums; each album's Bandcamp tags, by its folder
+            done: list[dict] = []                   # what each filing filed
+            went: dict[str, str] = {}               # each file filed: as it came -> where it is now
 
             def look_up(songs: list[dict], at: Path) -> tuple[str, str, dict | None]:
                 source, ref, d = match(songs, at.name, ctx, sources=("bandcamp",) if only else SOURCES)
@@ -546,64 +531,199 @@ def import_watched(ctx: jobs.JobContext, name: str, key: str, held: str = "", ho
                     tags[str(at)] = found
                 return source, ref, d
 
-            if len(albums) == 1:
-                source, ref, _d = look_up(_album(albums[0][1]), albums[0][0])
-                out.update(importer.file_music(ctx, folder, batch, autotag=False if source == "bandcamp" or only else None,
-                                               search_id=ref if source == "musicbrainz" else "", duplicate=duplicate,
-                                               bandcamp_tags=tags, bandcamp_only=only))
-            else:
-                # several albums (an artist's, say): each looked up by itself; beets then matches each one with
-                # MusicBrainz in one go, and keeps Bandcamp's names for those only Bandcamp has
-                ctx.log(f"{len(albums)} albums in it")
-                for where_, paths in albums:
-                    look_up(_album(paths), where_)
-                out.update(importer.file_music(ctx, folder, batch, autotag=False if only else None, duplicate=duplicate,
-                                               bandcamp_tags=tags, bandcamp_only=only))
-            enrich.keep_bandcamp_tags(out.get("albums") or [])
-            # each album as it was filed: matched with MusicBrainz (beets says which release), Bandcamp, or neither
-            for a in out.get("albums") or []:
-                a["match"] = "musicbrainz" if a.get("mbid") else \
-                    "bandcamp" if (a["artist"].lower(), a["album"].lower()) in bandcamp else "none"
-            got = {a["match"] for a in out.get("albums") or []}
-            out["match"] = got.pop() if len(got) == 1 else "mixed" if got else "none"
-        if moved:
-            out["replaced"] = [{"from": a, "to": b} for a, b in moved]
-        # from a computer: once the library has every one of its songs, the album is deleted there (else it's
-        # kept in _Done); on the server, what's left of it, the folders the music was in emptied
-        songs = sum(int(a.get("songs") or 0) for a in out.get("albums") or [])
-        if isinstance(where, ComputerPlace):
-            if songs == len(music_paths):
-                try:
-                    where.remove(name, held)
-                    out["removed"] = True
-                    ctx.log(f"all {songs} of its songs are in the library: deleted from the computer's watch folder")
-                except Exception as e:      # a Muzix Desktop before 0.4.22, say
-                    ctx.log(f"couldn't delete it on the computer ({e}): kept in _Done")
+            def file_one(at: Path, songs: list[Path], source: Path | None = None, duplicate: bool = False,
+                         genres: dict | None = None) -> dict:
+                """One album (`at`, its folder) looked up and filed by itself (from `source`, the folder it's in)."""
+                how_, ref, _d = look_up(_album(songs), at)
+                got = importer.file_music(ctx, source or at, f"{batch}-{len(done)}",
+                                          autotag=False if how_ == "bandcamp" or only else None,
+                                          search_id=ref if how_ == "musicbrainz" else "", duplicate=duplicate,
+                                          bandcamp_tags=tags, bandcamp_only=only, moved=went,
+                                          **({"genres": genres} if genres else {}))
+                done.append(got)
+                return got
+
+            judged = None       # in place of the library's copy (how="replace"): the library's album it replaces
+            if how == "replace":
+                files = where.entries(held).get(name) or []
+                music = [(rel, size) for rel, size, _ in files if formats.family(rel) in MUSIC]
+                with db.session() as s:
+                    old = replaced(duplicates.check(music, s)["found"])
+                    v = keep.judge([str(p) for p in music_paths], s, context=name)
+                if v.get("own") and v["folder"] not in old:        # the library's copy as its songs' tags and lengths say
+                    old.append(v["folder"])
+                if v.get("album_id") and v["folder"] in old:       # its songs' likes and plays go to the new copy
+                    judged = v
+                    stack.enter_context(scanner.holding(v["tracks"]))
+                for f in old:       # first, so the new one takes their place
+                    moved.append((f, _aside(f)))
+                    ctx.log(f"the library's {f} put aside in {moved[-1][1]}")
+
+            total, dropped = len(music_paths), 0       # the songs to file (or leave out), and those left out
+            if best and music_paths:
+                r = _keep_best(ctx, where, name, folder, single, music_paths, found, out)
+                if r is not None:
+                    return r            # set aside whole
+                music_paths = [p for p in music_paths if p.exists()]
+                total = len(music_paths)
+                for at, songs, v in out.pop("_judged"):
+                    label = f"{v['artist']} - {v['album']}"
+                    if v["verdict"] == "identical" or (v["verdict"] == "worse" and delete):
+                        keep.drop([str(p) for p in songs], folder.parent)
+                        dropped += len(songs)
+                        ctx.log(f"{label}: {'the very same as' if v['verdict'] == 'identical' else 'worse than'} the "
+                                f"library's ({v['ours']} against {v['theirs']}): deleted")
+                        out.setdefault("kept", []).append(keep.note(v, "deleted"))
+                    elif v["verdict"] == "worse":
+                        got = file_one(at, songs, duplicate=True)
+                        ctx.log(f"{label}: the library's is as good or better ({v['ours']} against {v['theirs']}): "
+                                "filed into the library's Duplicates folder")
+                        out.setdefault("kept", []).append(
+                            keep.note(v, "duplicates", ", ".join(a["folder"] for a in got.get("albums") or [])))
+                    else:       # better: in the library's place
+                        stack.enter_context(scanner.holding(v["tracks"]))
+                        aside = keep.put_aside(v["folder"])
+                        moved.append((v["folder"], aside))
+                        file_one(at, songs, genres=keep.genres(v))
+                        n = keep.carry(v, went, aside)
+                        moved.pop()     # filed: its place is taken
+                        if delete:
+                            keep.throw_away(aside)
+                        ctx.log(f"{label}: better than the library's ({v['ours']} against {v['theirs']}): filed in its "
+                                f"place, {n} of its songs read from the new files; the library's copy "
+                                + ("deleted" if delete else f"put aside in {aside}"))
+                        out.setdefault("kept", []).append(keep.note(v, "replaced", "" if delete else aside))
+                music_paths = [p for p in music_paths if p.exists()]
+
+            if music_paths and held == OWN:
+                made = compilation.make(folder)
+                ctx.log(f"an own compilation: its {made['songs']} songs as {compilation.VA} - {made['album']}")
+                got = importer.file_music(ctx, folder, batch, autotag=False, own=True)
+                for a in got.get("albums") or []:
+                    a["match"] = "own"
+                done.append(got)
+                out["match"] = "own"
+            elif music_paths:
+                albums = _albums_in(folder, music_paths)
+                if len(albums) == 1:
+                    file_one(albums[0][0], albums[0][1], source=folder, duplicate=duplicate,
+                             genres=keep.genres(judged) if judged else None)
+                else:
+                    # several albums (an artist's, say): each looked up by itself; beets then matches each one with
+                    # MusicBrainz in one go, and keeps Bandcamp's names for those only Bandcamp has
+                    ctx.log(f"{len(albums)} albums in it")
+                    for where_, songs in albums:
+                        look_up(_album(songs), where_)
+                    done.append(importer.file_music(ctx, folder, batch, autotag=False if only else None,
+                                                    duplicate=duplicate, bandcamp_tags=tags, bandcamp_only=only,
+                                                    moved=went))
+            if done:
+                out.update(importer.together(done))
+            if out.get("match") != "own":
+                enrich.keep_bandcamp_tags(out.get("albums") or [])
+                # each album as it was filed: matched with MusicBrainz (beets says which release), Bandcamp, or neither
+                for a in out.get("albums") or []:
+                    a["match"] = "musicbrainz" if a.get("mbid") else \
+                        "bandcamp" if (a["artist"].lower(), a["album"].lower()) in bandcamp else "none"
+                got = {a["match"] for a in out.get("albums") or []}
+                if got or "albums" in out:
+                    out["match"] = got.pop() if len(got) == 1 else "mixed" if got else "none"
+            if judged:
+                n = keep.carry(judged, went, dict(moved).get(judged["folder"], ""))
+                ctx.log(f"{n} of the library's songs read from the new files: their likes, playlists and plays stay")
+            if moved:
+                out["replaced"] = [{"from": a, "to": b} for a, b in moved]
+            # from a computer: once the library has every one of its songs (or left out what it has the very same of),
+            # the album is deleted there (else it's kept in _Done); on the server, what's left of it, the folders the
+            # music was in emptied
+            songs = sum(int(a.get("songs") or 0) for a in out.get("albums") or [])
+            if isinstance(where, ComputerPlace):
+                if songs + dropped == total:
+                    try:
+                        where.remove(name, held)
+                        out["removed"] = True
+                        ctx.log(f"all {songs} of its songs are in the library: deleted from the computer's watch folder")
+                    except Exception as e:      # a Muzix Desktop before 0.4.22, say
+                        ctx.log(f"couldn't delete it on the computer ({e}): kept in _Done")
+                        where.move(name, held, "_Done")
+                else:
+                    ctx.log(f"{songs} of its {total} songs were filed: kept in _Done on the computer")
                     where.move(name, held, "_Done")
             else:
-                ctx.log(f"{songs} of its {len(music_paths)} songs were filed: kept in _Done on the computer")
-                where.move(name, held, "_Done")
-        else:
-            _prune(folder)
-            if folder.exists():
-                where.move(name, held, "_Done")
-        jobs.submit("scan", "Scan the watch folder's albums")
-        return out
-    except Exception:
-        for was, now in reversed(moved):        # the library's copies back where they were
-            try:
-                if not os.path.lexists(was):
-                    shutil.move(now, was)
-            except Exception:
-                log.exception("watch folder: couldn't put %s back", was)
-        try:
-            where.move(name, held, "_Failed")
+                _prune(folder)
+                if folder.exists():
+                    where.move(name, held, "_Done")
+            jobs.submit("scan", "Scan the watch folder's albums")
+            return out
         except Exception:
-            log.exception("watch folder: couldn't set %s aside", name)
-        raise
-    finally:
-        if work.exists():
-            shutil.rmtree(work, ignore_errors=True)       # a computer's album as it came: filed, or in its _Failed
+            for was, now in reversed(moved):        # the library's copies back where they were
+                try:
+                    keep.put_back(was, now)
+                except Exception:
+                    log.exception("watch folder: couldn't put %s back", was)
+            try:
+                where.move(name, held, "_Failed")
+            except Exception:
+                log.exception("watch folder: couldn't set %s aside", name)
+            raise
+        finally:
+            if work.exists():
+                shutil.rmtree(work, ignore_errors=True)       # a computer's album as it came: filed, or in its _Failed
+
+
+def _keep_best(ctx, where: Place, name: str, folder: Path, single: bool, music: list[Path], found: list[dict],
+               out: dict) -> dict | None:
+    """Each album of what came judged by its files (keep.py), those whose files can't be read by their names (at
+    least half their songs `found`). Those to decide on (the better copy lacks songs the other has, or found by
+    their names) set aside in _Duplicates: all of them (the result to return), or of a folder of albums those
+    alone. The rest the library has, to be dealt with by the caller, in out["_judged"]: (folder, songs, verdict)."""
+    albums = _albums_in(folder, music)
+    local = {str(folder.parent / f["path"]) for f in found}
+    judged = []
+    with db.session() as s:
+        for at, songs in albums:
+            v = keep.judge([str(p) for p in songs], s, context=" ".join(at.relative_to(folder.parent).parts))
+            if v["verdict"] == "unknown":
+                hits = len(found) if single or len(albums) == 1 else sum(str(p) in local for p in songs)
+                v = {"verdict": "held" if hits and 2 * hits >= len(songs) else "new", "hits": hits}
+                if hits and v["verdict"] == "new":
+                    ctx.log(f"{hits} of its {len(songs)} songs seem to be in the library already, fewer than half: "
+                            "filed as any album")
+            judged.append((at, songs, v))
+    for at, _songs, v in judged:
+        if v["verdict"] == "mixed":
+            ctx.log(f"{v['artist']} - {v['album']}: the library has it ({importer.why(v)}): set aside in _Duplicates "
+                    "for you to decide")
+    aside = [(at, songs, v) for at, songs, v in judged if v["verdict"] in ("held", "mixed")]
+    notes = [keep.note(v, "aside") for _at, _songs, v in aside if v["verdict"] == "mixed"]
+    parted = False
+    if aside and len(aside) < len(judged) and all(at != folder for at, _, _ in aside):
+        parts = [str(at.relative_to(folder)) for at, _, _ in aside]
+        try:
+            where.aside(name, parts, "_Duplicates")
+            parted = True
+        except tunnel.Refused as e:         # a Muzix Desktop before 0.4.23
+            ctx.log(f"couldn't set some of its albums aside on the computer ({e}): the folder judged as one")
+        if parted:
+            mine = {str(p) for _at, songs, _v in aside for p in songs}
+            out["aside"] = {"albums": parts, "songs": len(mine),
+                            "found": [f for f in found if str(folder.parent / f["path"]) in mine][:40]}
+            if notes:
+                out["aside"]["kept"] = notes
+            ctx.log(f"{len(parts)} of its {len(judged)} albums seem to be in the library already: set aside in "
+                    f"_Duplicates/{name}")
+            for at, _songs, _v in aside:
+                if at.exists():             # a computer's copy here (on the server, moved there already)
+                    shutil.rmtree(at, ignore_errors=True)
+    if aside and not parted:    # all of them, or a folder whose own songs can't be parted from the rest: as one
+        n = sum(v.get("hits", len(songs)) for _at, songs, v in aside)
+        if len(aside) == len(judged) or 2 * n >= len(music):
+            where.move(name, "", "_Duplicates")
+            ctx.log(f"{n} of its {len(music)} songs seem to be in the library already: set aside in _Duplicates")
+            return {**out, "duplicate": True, "songs": len(music), "found": found[:40], **({"kept": notes} if notes else {})}
+    out["_judged"] = [(at, songs, v) for at, songs, v in judged if v["verdict"] in ("identical", "worse", "better")
+                      and not (at == folder and len(judged) > 1) and all(p.exists() for p in songs)]
+    return None
 
 
 def _file_chips(ctx, chips: list[Path], folder: Path, name: str) -> str:
