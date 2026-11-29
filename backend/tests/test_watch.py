@@ -829,6 +829,70 @@ def test_a_books_loose_files_on_the_server_gathered_into_a_folder_of_their_own(f
     assert sorted(p.name for p in (root / "_Failed" / HP).iterdir()) == names and not (root / names[0]).exists()
 
 
+
+def test_a_books_discs_lying_loose_are_taken_as_one_book(folder, monkeypatch):
+    """A book's discs' folders put in the audiobook watch folder by themselves ("CD1" … "CD9", 2026-11-29): one
+    book, "CD1-CD9"; named discs ("Elantris [01]", "Vulkan Lives - Disc 2") by the book's name."""
+    root, submitted = folder
+    settings.set_many({"watch_folders": [{"folder": str(root), "only": "audiobooks"}]})
+    for name in [f"CD{c}" for c in (1, 2, 10)] + ["Elantris [01]", "Elantris [02]", "Dune"]:
+        (root / name).mkdir()
+        (root / name / "01 Track 1.mp3").write_bytes(b"x")
+    now = [1000.0]
+    monkeypatch.setattr(watch.time, "time", lambda: now[0])
+    monkeypatch.setattr(watch, "_busy", lambda key: set())
+    watch._seen.clear()
+    key = f"server:{root}"
+    watch.check()
+    assert watch.state(key)["waiting"] == ["CD1-CD10", "Dune", "Elantris"] and not submitted
+    now[0] += watch.SETTLE
+    watch.check()
+    assert sorted((k["name"], tuple(k.get("parts") or ())) for _a, k in submitted) == [
+        ("CD1-CD10", ("CD1", "CD2", "CD10")), ("Dune", ()), ("Elantris", ("Elantris [01]", "Elantris [02]"))]
+
+
+def _discs_filed(seen, failed=False):
+    def file_books(ctx, source, label, named=False):
+        seen.append((source.name, sorted(p.name for p in source.iterdir()),
+                     sorted(str(p.relative_to(source)) for p in source.rglob("*.mp3")), named))
+        if not failed:
+            for p in source.iterdir():
+                shutil.rmtree(p)
+        return {"books": [] if failed else [{"title": "CD1-CD2"}], "failed": [{"title": "CD1-CD2"}] if failed else []}
+    return file_books
+
+
+def test_a_books_discs_from_a_computer_filed_as_one_and_deleted_there(folder, monkeypatch):
+    from muzix.audiobook import pipeline
+    root, _ = folder
+    for c in (1, 2):
+        (root / f"CD{c}").mkdir()
+        for i in (1, 2):
+            (root / f"CD{c}" / f"{i:02d} Track {i}.mp3").write_bytes(b"x")
+    (root / "Other.mp3").write_bytes(b"x")
+    comp = Computer(root)
+    monkeypatch.setattr(watch, "place", lambda key="": comp)
+    seen = []
+    monkeypatch.setattr(pipeline, "file_books", _discs_filed(seen))
+    got = pipeline.import_books_watched(Ctx(), "CD1-CD2", comp.key, parts=["CD1", "CD2"])
+    assert seen == [("CD1-CD2", ["CD1", "CD2"], ["CD1/01 Track 1.mp3", "CD1/02 Track 2.mp3", "CD2/01 Track 1.mp3",
+                                                  "CD2/02 Track 2.mp3"], True)] and got["removed"]
+    assert sorted(p.name for p in root.iterdir()) == ["Other.mp3"]
+
+
+def test_a_books_discs_on_the_server_gathered_into_a_folder_of_their_own(folder, monkeypatch):
+    from muzix.audiobook import pipeline
+    root, _ = folder
+    settings.set_many({"watch_folders": [{"folder": str(root), "only": "audiobooks"}]})
+    for c in (1, 2):
+        (root / f"CD{c}").mkdir()
+        (root / f"CD{c}" / "01 Track 1.mp3").write_bytes(b"x")
+    seen = []
+    monkeypatch.setattr(pipeline, "file_books", _discs_filed(seen, failed=True))
+    pipeline.import_books_watched(Ctx(), "CD1-CD2", f"server:{root}", parts=["CD1", "CD2"])
+    assert seen[0][:2] == ("CD1-CD2", ["CD1", "CD2"])
+    assert sorted(p.name for p in (root / "_Failed" / "CD1-CD2").iterdir()) == ["CD1", "CD2"] and not (root / "CD1").exists()
+
 # ---------------------------------------------------------------- the better copy kept (organize/keep.py, 2026-11-29)
 
 def _judged(verdict, lib_album="", **more):

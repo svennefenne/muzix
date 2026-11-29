@@ -105,6 +105,10 @@ def book(source: str, id: str, **kw) -> dict:
             "categories": [], "image": "", "language": "", "summary": "", **kw}
 
 
+# a disc's label and nothing else ("CD3", "Disc 2", "CD1-CD9"): no book's title, not to be looked for
+DISC_LABEL = re.compile(r"^\s*(cd|disc|disk)\s*[-_.]?\s*\d+(\s*[-–]\s*((cd|disc|disk)\s*[-_.]?\s*)?\d+)?\s*$", re.I)
+
+
 def split_by(t: str) -> tuple[str, str]:
     """"Mordets praktik av Kerstin Ekman", "Mrs Dalloway by Virginia Woolf" → (title, author); ("", "") if it isn't."""
     m = re.match(r"^(.+?)\s+(?:av|by)\s+((?:[A-ZÅÄÖÆØÉ][\w'.-]*\s+){1,3}[A-ZÅÄÖÆØÉ][\w'.-]+)$", (t or "").strip())
@@ -888,6 +892,8 @@ def identify(g: Guess, chosen: dict | None = None) -> Found:
               series=g.series, vol=g.vol, year=g.year, language=g.language)
     if chosen:
         pick, sure = chosen, True
+    elif DISC_LABEL.match(g.title):        # all there is to go by is "CD3": anything a source has for that is a guess
+        return f
     else:
         pick, sure = _audible_pick(g)
         if not sure and g.title and (not g.language or g.language[:2] == "sw"):

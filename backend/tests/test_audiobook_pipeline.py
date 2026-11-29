@@ -371,3 +371,18 @@ def test_an_uploads_copies_of_a_book_are_made_once(tmp_path, library, monkeypatc
     (copy,) = out["failed"]
     assert copy["title"] == "Outbound Flight" and copy["error"].startswith("a copy of “Outbound Flight”")
     assert len([f for _, _, fs in os.walk(u) for f in fs]) == 2         # the copy's two files, left as they were
+
+
+def test_a_book_on_discs_untagged_is_made_one_book(tmp_path, library, monkeypatch):
+    """CD1 … CD3 from the watch folder (gathered as "CD1-CD3", watch.loose_books), the files untagged and named as
+    rippers name them: one book, its discs in order, a chapter a track; nothing looked up by "CD1-CD3"."""
+    u = tmp_path / "w" / "CD1-CD3"
+    for c in (1, 2, 3):
+        for i in (1, 2):
+            tone(str(u / f"CD{c}" / (f"CD{c} {i:02d} Track {i}.mp3" if c == 2 else f"{i:02d} Track {i}.mp3")), seconds=2)
+    titles = []
+    monkeypatch.setattr(sources, "identify", lambda g: titles.append(g.title) or found(g.title, "", sources=[], sure=False))
+    monkeypatch.setattr(jobs, "submit", lambda *a, **k: 0)
+    out = pipeline.file_books(Ctx(), u, "the watch folder: CD1-CD3", named=True)
+    [b] = out["books"]
+    assert not out["failed"] and titles == ["CD1-CD3"] and b["chapters"] == 6 and abs(b["seconds"] - 12) < 0.5

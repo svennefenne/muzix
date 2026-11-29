@@ -48,7 +48,7 @@ from sqlalchemy import select
 from . import db, enrich, env, formats, jobs, providers, scanner, settings, tunnel
 from .meta import tags, tagwrite
 from .models import Job, Peer, Root
-from .audiobook.group import book_of
+from .audiobook.group import DISC as BOOK_DISC, book_of
 from .organize import compilation, duplicates, importer, keep
 
 log = logging.getLogger(__name__)
@@ -194,12 +194,13 @@ class ServerPlace(Place):
         return "deleted"
 
     def gather(self, name: str, parts: list[str]) -> str:
-        """Loose files (a book's, loose_books) into a folder of their own in the watch folder: its name."""
+        """Loose files or discs' folders (a book's, loose_books) into a folder of their own in the watch folder: its
+        name."""
         dest = _unique(self.root, name)
         dest.mkdir()
         for p in parts:
             src = self._at(p, "")
-            if src.is_file():
+            if src.exists():                # a file, or a disc's folder
                 shutil.move(str(src), str(dest / p))
         return dest.name
 
@@ -815,17 +816,28 @@ def _busy(key: str) -> set[str]:
 
 
 def loose_books(found: dict) -> tuple[dict, dict]:
-    """The audiobook watch folder's entries with each book lying loose in it (two or more sound files whose names
-    differ only in their number) as one entry, named for the book: (entries, {book: [its files]}). A file's
+    """The audiobook watch folder's entries with each book lying loose in it as one entry, named for the book:
+    (entries, {book: [its parts]}). A book lies loose as two or more sound files whose names differ only in their
+    number, or as its discs' folders ("CD1" … "CD9", "Elantris [01]" …, named "CD1-CD9" and "Elantris"). A file's
     album tag isn't asked (the folder may be on a computer); a book's files that are different books after all are
     told apart when it's filed (audiobook/group.py)."""
     parts: dict[str, list[str]] = {}
+    discs: dict[str, list[str]] = {}
     for name, files in found.items():
         if len(files) == 1 and files[0][0] == name and formats.is_audio(name):
             b = book_of(name)
             if b:
                 parts.setdefault(b, []).append(name)
-    groups = {b: sorted(ns) for b, ns in parts.items() if len(ns) > 1 and b not in found}
+        elif files and BOOK_DISC.search(name) and not name.strip().isdigit():
+            discs.setdefault(BOOK_DISC.sub("", name).strip(" -_.[]()").casefold(), []).append(name)
+    def natural(n):                 # CD2 before CD10
+        return [int(x) if x.isdigit() else x.casefold() for x in re.split(r"(\d+)", n)]
+    for ns in discs.values():
+        if len(ns) > 1:
+            ns = sorted(ns, key=natural)
+            base = BOOK_DISC.sub("", ns[0]).strip(" -_.[]()")
+            parts.setdefault(base or f"{ns[0]}-{ns[-1]}", []).extend(ns)
+    groups = {b: sorted(ns, key=natural) for b, ns in parts.items() if len(ns) > 1 and b not in found}
     out = {n: fs for n, fs in found.items() if not any(n in ns for ns in groups.values())}
     for b, ns in groups.items():
         out[b] = [f for n in ns for f in found[n]]

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 from .. import formats
 from ..meta import tags
-from .sources import Guess, sim, split_by
+from .sources import DISC_LABEL, Guess, sim, split_by
 
 DISC = re.compile(r"(^|\s|[-_.])(cd|disc|disk|part|del)\s*[-_.]?\s*\d+$|\[\d+\]$|^\d+$", re.I)
 JUNK_DIR = {"__MACOSX"}
@@ -73,8 +73,9 @@ def book_of(file: str) -> str:
 
 
 def one_book(paths: list[str]) -> bool:
-    """Whether files are one book's parts by their names: alike but for their numbers ("01.mp3", "02.mp3" too)."""
-    keys = {book_of(p) or re.sub(r"\d+", "", os.path.splitext(os.path.basename(p))[0]).strip(" -_.") for p in paths}
+    """Whether files are one book's parts by their names: alike but for their numbers ("01.mp3", "02.mp3" too, and
+    "CD2 01 Track 1.mp3", "CD2 02 Track 2.mp3": a disc's number before the track's)."""
+    keys = {re.sub(r"\d+", "", book_of(p) or os.path.splitext(os.path.basename(p))[0]).strip(" -_.") for p in paths}
     return len(paths) > 1 and len(keys) == 1
 
 
@@ -180,7 +181,10 @@ def scan(root: str, named_root: bool = False) -> list[Found]:
         if parent in units or len(kids) < 2:
             continue
         albums = {album_base(p.album) for k in kids for p in units[k]}
-        if len(albums) == 1 and not GENERIC_ALBUM.match(next(iter(albums))) and \
+        named = {a for a in albums if not GENERIC_ALBUM.match(a)}
+        # one album tag; or folders named as a book's discs ("CD1" … "CD9", the files untagged), no two albums in them
+        discs = all(DISC.search(os.path.basename(k)) for k in kids) and len(named) <= 1
+        if (discs or (len(albums) == 1 and named)) and \
                 not all(FORMAT_DIR.match(os.path.basename(k)) for k in kids):    # "mp3" and "m4b": one book twice
             for k in kids:
                 units[parent] += units.pop(k)
@@ -343,6 +347,8 @@ def guess(b: Found, root: str, named_root: bool = False) -> Guess:
                 last.append(who)
             break
     titles = [t for t in dict.fromkeys(titles) if t]
+    if any(not DISC_LABEL.match(t) for t in titles):     # "CD3", "CD1-CD9" (a disc's folder) when there's more
+        titles = [t for t in titles if not DISC_LABEL.match(t)]
     authors = [n for a in [g.get("author", ""), *first, author, *last] for n in names(a)]
     authors = [a for a in dict.fromkeys(re.sub(r"\[.*?\]|graphic ?audio", "", a, flags=re.I).strip() for a in authors)
                if a and not NOT_AUTHOR.search(a)]

@@ -570,3 +570,33 @@ def test_bookbeats_genres():
     assert genre("Non-Fiction", "Economics") == "Non-fiction" and genre("Personal Development") == "Non-fiction"
     assert genre("Biographies", "Autobiographies & Memoirs") == "Biography" and genre("Children", "From 6+") == "Children's"
     assert genre("Comedy & Humor") == "Humor" and genre("Romaner") == "Fiction"
+
+
+def test_a_books_discs_are_one_book_however_untagged(tmp_path, tagged):
+    """A book on nine CDs, ripped untagged (2026-11-29): its discs' folders are one book, and the tracks of a disc
+    whose files carry its number too ("CD2 01 Track 1.mp3") aren't a book each."""
+    root = tmp_path / "Vulkan Lives"
+    tagged(root, {f"CD{c}/{f'CD{c} ' if c % 2 == 0 else ''}{i:02d} Track {i}.mp3": ("", 250) for c in range(1, 4) for i in (1, 2, 3)})
+    [b] = group.scan(str(root), named_root=True)
+    assert len(b.files) == 9 and b.guess.title == "Vulkan Lives"
+    [b] = group.scan(str(root / "CD2"), named_root=True)            # one disc by itself: one book too
+    assert len(b.files) == 3
+    # numbered folders of two books, tagged as such, stay two
+    other = tmp_path / "Series"
+    tagged(other, {f"{n}/{i:02d}.mp3": (album, 250) for n, album in ((1, "Book One"), (2, "Book Two")) for i in (1, 2)})
+    assert len(group.scan(str(other), named_root=True)) == 2
+
+
+def test_a_discs_label_is_no_title_to_look_for(tmp_path, tagged, offline):
+    asked = []
+    offline.setattr(sources, "audible_search", lambda *a, **k: asked.append(a) or [])
+    offline.setattr(sources, "apple_search", lambda *a, **k: asked.append(a))
+    for label in ("CD3", "CD1-CD9", "Disc 2", "cd 1 - 12"):
+        f = sources.identify(sources.Guess(title=label, duration=4000))
+        assert (f.title, f.sources, f.sure) == (label, [], False)
+    assert asked == []
+    assert not sources.DISC_LABEL.match("CD3 Vulkan Lives") and not sources.DISC_LABEL.match("Disco Elysium")
+    # a disc's folder with the book's album tag in it: the album is the title
+    tagged(tmp_path / "CD3", {f"{i:02d} Track {i}.mp3": ("Vulkan Lives", 250) for i in (1, 2)})
+    [b] = group.scan(str(tmp_path / "CD3"), named_root=True)
+    assert b.guess.title == "Vulkan Lives" and "CD3" not in b.guess.titles

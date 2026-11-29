@@ -169,7 +169,8 @@ def cover_for(found: Found, home: str | None, first_file: str, tmp: str) -> tupl
     for url in found.images:
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": enrich.UA}), timeout=30) as r:
-                return r.read(), next((s for host, s in (("mzstatic", "apple"), ("bookbeat", "bookbeat"), ("bonnier", "bonnier"))
+                return r.read(), next((s for host, s in (("mzstatic", "apple"), ("bb-images", "bookbeat"),
+                                                           ("bonnier", "bonnier"))
                                        if host in url), "audible")
         except Exception:  # noqa: BLE001
             continue
