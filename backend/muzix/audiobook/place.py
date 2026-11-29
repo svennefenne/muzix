@@ -15,22 +15,25 @@ from .sources import Found, norm, sim
 GENRES = ["Fantasy", "Science Fiction", "Warhammer", "Horror", "Thriller & Crime", "Fiction", "Non-fiction", "Biography",
           "History", "Science & Philosophy", "Children's", "Humor", "Uncategorized"]
 DUPLICATES = "_Duplicates"
-# Audible's categories (and Bonnier Audio's Swedish ones, Apple's genre) → ours, the more telling first
+# Audible's categories (and Bonnier Audio's Swedish ones, BookBeat's, Apple's genre) → ours, the more telling first
 CATEGORY = [
     (r"Science Fiction & Fantasy > Science Fiction|^Science Fiction(?! &)|(?i:science fiction$|: science fiction)", "Science Fiction"),
-    (r"Science Fiction & Fantasy > Fantasy|> Fantasy|^Fantasy|(?i:: fantasy|^sci-fi (&|och) fantasy)", "Fantasy"),
+    (r"Science Fiction & Fantasy > Fantasy|> Fantasy|^Fantasy|^High Fantasy|^Romantasy|(?i:: fantasy|^sci-fi (&|och) fantasy)",
+     "Fantasy"),
     (r"Horror|(?i:skräck)", "Horror"),
     (r"Mystery|Myster|Thriller|Crime|Suspense|Detective|(?i:krim|deckare|polisroman|spänning|thriller)", "Thriller & Crime"),
     (r"Biographies|Memoir|(?i:biografi|memoar)", "Biography"),
     # popular science and philosophy (Audible's "Science > History & Philosophy" too): before History
-    (r"^Science & Engineering|Philosophy|^Science & Nature|(?i:naturvetenskap|populärvetenskap|filosofi|^vetenskap)",
+    (r"^Science & Engineering|Philosophy|^Science & Nature|^Nature & Sciences|(?i:naturvetenskap|populärvetenskap|filosofi|^vetenskap)",
      "Science & Philosophy"),
     (r"^History|> History|(?i:^historia)", "History"),
     (r"Children|Teen & Young Adult|Young Adult|(?i:^barn|ungdom|^kids)", "Children's"),
     (r"Comedy|Humor", "Humor"),
-    (r"Literature & Fiction|Romance|Classics|Erotica|(?i:^skönlitteratur|^fiction|roman$)", "Fiction"),
+    (r"Literature & Fiction|Romance|Classics|Erotica|Novels$|^Short Stories|Poetry|Chicklit|Family Sagas|"
+     r"(?i:^skönlitteratur|^fiction|roman$|^romaner$)", "Fiction"),
     (r"Business|Health|Science|Politics|Religion|Self|Education|Money|Relationships|Computers|Travel|Arts|Sports|"
-     r"Home|Psychology|Language|(?i:^fakta|facklitteratur|samhälle|hälsa|ekonomi|psykologi)",
+     r"Home|Psychology|Language|^Non-Fiction|Personal Development|Society & Culture|Economics|Food & Drinks|"
+     r"Mindfulness|(?i:^fakta|facklitteratur|samhälle|hälsa|ekonomi|psykologi)",
      "Non-fiction"),
 ]
 LANGUAGES = {"english": "en", "swedish": "sv", "german": "de", "french": "fr", "spanish": "es", "italian": "it",

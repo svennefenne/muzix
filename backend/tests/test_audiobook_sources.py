@@ -86,9 +86,9 @@ MORDETS = sources.book("bonnier", "155255", url="https://www.bonnieraudio.se/boc
 @pytest.fixture
 def offline(monkeypatch):
     """No source knows anything, but what a test says."""
-    for name in ("audible_search", "apple_list", "wiki_list", "bonnier_search"):
+    for name in ("audible_search", "apple_list", "wiki_list", "bonnier_search", "bookbeat_search"):
         monkeypatch.setattr(sources, name, lambda *a, **k: [])
-    for name in ("audible_get", "apple_search", "wiki_lookup", "bonnier_get", "apple_get", "wiki_get"):
+    for name in ("audible_get", "apple_search", "wiki_lookup", "bonnier_get", "apple_get", "wiki_get", "bookbeat_get"):
         monkeypatch.setattr(sources, name, lambda *a, **k: None)
     monkeypatch.setattr(sources, "first_published", lambda *a: "")
     monkeypatch.setattr(sources, "audible_chapters", lambda *a: None)
@@ -127,8 +127,8 @@ def test_links_go_to_their_source_only(offline):
     offline.setattr(sources, "bonnier_get", lambda url: MORDETS if "bonnieraudio" in url else None)
     link = "https://www.bonnieraudio.se/bocker/155255/mordets-praktik/"
     assert sources.search("bonnier", link) == [MORDETS]
-    assert [sources.search(s, link) for s in ("audible", "apple", "wiki")] == [[], [], []]
-    assert [sources.search(s, "B003ZWFO7E") for s in ("apple", "wiki")] == [[], []]           # an ASIN is Audible's
+    assert [sources.search(s, link) for s in ("audible", "bookbeat", "apple", "wiki")] == [[], [], [], []]
+    assert [sources.search(s, "B003ZWFO7E") for s in ("apple", "wiki", "bookbeat")] == [[], [], []]   # an ASIN is Audible's
     assert called == []
 
 
@@ -465,3 +465,108 @@ def test_stories_side_by_side_tagged_with_their_collections_are_books_of_their_o
     tagged(tmp_path, spec)
     found = group.scan(str(tmp_path))
     assert len(found) == 10 and {b.guess.title for b in found} >= {"Dagon (Librivox - Sample)", "The Hound (Librivox - Margarite)"}
+
+
+# BookBeat's answers, cut down to what's read
+BB_SEARCH = {"count": 3, "_embedded": {"books": [
+    {"id": 41, "title": "Isprinsessan", "author": "Camilla Läckberg", "language": "Swedish", "audiobookisbn": "9789173480451",
+     "shareurl": "https://www.bookbeat.com/se/book/41", "published": "2009-06-01T00:00:00+00:00", "contenttypetags": ["unabridged"],
+     "image": "https://prod-bb-images.akamaized.net/book-covers/coverimage-41.jpg?w=400", "description": "Erica<br>hittar",
+     "series": {"id": 412, "name": "Fjällbacka", "partnumber": 1, "displaypartnumber": "1"},
+     "_embedded": {"contributors": [{"displayname": "Camilla Läckberg", "role": "bb-author"},
+                                    {"displayname": "Katarina Ewerlöf", "role": "bb-narrator"}]}},
+    {"id": 138, "title": "Isprinsessan", "author": "Camilla Läckberg", "language": "Swedish", "audiobookisbn": None},
+    {"id": 169209, "title": "Isprinsessen", "author": "Camilla Läckberg", "language": "Danish", "audiobookisbn": "9788700000000",
+     "_embedded": {"contributors": [{"displayname": "Camilla Läckberg", "role": "bb-author"}]}},
+]}}
+BB_BOOK = {"id": 41, "title": "Isprinsessan", "subtitle": None, "author": "Camilla Läckberg", "narrator": "Katarina Ewerlöf",
+           "shareurl": "https://www.bookbeat.com/se/book/41", "summary": "Erica hittar sin barndomsvän.",
+           "cover": "https://prod-bb-images.akamaized.net/book-covers/coverimage-41.tif?w=400", "language": "Swedish",
+           "published": "2009-06-01T00:00:00+02:00", "originalpublishyear": 2003, "audiobooklength": 47986,
+           "genres": [{"name": "Spänning", "nonTranslatedTitle": "Crime "}, {"name": "Deckare", "nonTranslatedTitle": "Crime Novels"}],
+           "series": {"name": "Fjällbacka", "partnumber": 1, "displaypartnumber": "1"}, "contenttypetags": [],
+           "editions": [{"format": "eBook", "publisher": "Forum", "contributors": [{"displayname": "Camilla Läckberg", "role": "bb-author"}]},
+                        {"format": "audioBook", "publisher": "Bonnier Audio", "published": "2009-06-01T00:00:00+02:00",
+                         "contributors": [{"displayname": "Camilla Läckberg", "role": "bb-author"},
+                                          {"displayname": "Eva Wilsson", "role": "bb-designer"},
+                                          {"displayname": "Katarina Ewerlöf", "role": "bb-narrator"}]}]}
+
+
+def test_bookbeats_search_and_book(monkeypatch):
+    asked = []
+
+    def answer(source, url, params=None, page=False):
+        asked.append((source, url, dict(params or {})))
+        if url == sources.BOOKBEAT_SEARCH:      # an author's name it hasn't (J. K. / J.K.): nothing; anyone's: the books
+            return BB_SEARCH if params.get("author", "Camilla Läckberg") == "Camilla Läckberg" else {"count": 0, "_embedded": {"books": []}}
+        return BB_BOOK if url.endswith("/41") else None
+    monkeypatch.setattr(sources, "_get", answer)
+    hits = sources.bookbeat_search("Isprinsessan")
+    assert [h["id"] for h in hits] == ["41", "169209"]          # an e-book only isn't one
+    assert asked[0][2]["format"] == "AudioBook" and "author" not in asked[0][2]
+    h = hits[0]
+    assert (h["authors"], h["narrators"], h["series"], h["language"], h["summary"], h["image"]) == (
+        ["Camilla Läckberg"], ["Katarina Ewerlöf"], [("Fjällbacka", "1")], "swedish", "Erica\nhittar",
+        "https://prod-bb-images.akamaized.net/book-covers/coverimage-41.jpg?w=1400")
+    for link in ("https://www.bookbeat.com/se/book/isprinsessan-41", "https://www.bookbeat.com/se/book/41", "41"):
+        p = sources.get("bookbeat", link)
+        assert (p["id"], p["title"], p["authors"], p["narrators"], p["runtime"], p["year"], p["release"], p["publisher"]) == (
+            "41", "Isprinsessan", ["Camilla Läckberg"], ["Katarina Ewerlöf"], 47986, "2003", "2009-06-01", "Bonnier Audio")
+        assert asked[-1][1] == "https://edge.bookbeat.com/api/books/46/41"
+    assert p["categories"] == [["Crime"], ["Crime Novels"]] and p["image"].endswith("coverimage-41.tif?w=1400")
+    assert sources.search("bookbeat", "https://www.bonnieraudio.se/bocker/155255/mordets-praktik/") == []
+    # an author's name BookBeat hasn't: asked again with no name
+    asked.clear()
+    found = sources.bookbeat_find(["Isprinsessan"], ["Krister Henriksson"], most=2)
+    assert [a[2].get("author") for a in asked if a[1] == sources.BOOKBEAT_SEARCH] == ["Krister Henriksson", None]
+    assert [p["id"] for p in found] == ["41"]           # the Danish one's page isn't there
+
+
+def test_bookbeats_book_in_parts_is_its_series_number():
+    s = {"name": "Stormlight Archive", "partnumber": 5, "displaypartnumber": "5.1"}
+    assert sources._bookbeat_series(s, "Wind and Truth (1 of 5) [Dramatized Adaptation]") == [("Stormlight Archive", "5")]
+    assert sources._bookbeat_series({**s, "displaypartnumber": "2.5"}, "Edgedancer") == [("Stormlight Archive", "2.5")]
+    assert sources._bookbeat_series(None) == [] and sources._bookbeat_series({"name": " "}) == []
+
+
+ISPRINSESSAN = sources.book("bookbeat", "41", url="https://www.bookbeat.com/se/book/41", title="Isprinsessan",
+                            authors=["Camilla Läckberg"], narrators=["Katarina Ewerlöf"], runtime=47986, year="2003",
+                            publisher="Bonnier Audio", series=[("Fjällbacka", "1")], language="swedish",
+                            categories=[["Crime"], ["Crime Novels"]], image="https://img.test/bb/41.jpg?w=1400")
+ISPRINSESSEN = sources.book("bookbeat", "169209", title="Isprinsessen", authors=["Camilla Läckberg"], runtime=44000,
+                            language="danish")
+
+
+def test_a_book_neither_audible_nor_bonnier_audio_knows_is_bookbeats(offline):
+    asked = []
+    offline.setattr(sources, "bookbeat_find", lambda titles, authors=(), most=5: asked.append(titles) or [ISPRINSESSEN, ISPRINSESSAN])
+    f = sources.identify(sources.Guess(title="Isprinsessan", authors=["Camilla Läckberg"], duration=47990))
+    assert (f.title, f.authors, f.narrators, f.series, f.vol, f.year, f.sources, f.sure) == (
+        "Isprinsessan", ["Camilla Läckberg"], ["Katarina Ewerlöf"], "Fjällbacka", "1", "2003", ["bookbeat"], True)
+    assert place.genre_of(f) == "Thriller & Crime" and place.language_code(f.language) == "sv"
+    assert f.images == ["https://img.test/bb/41.jpg?w=1400"]
+    # another length (an abridged one, another recording) is BookBeat's book all the same, but not for sure
+    f = sources.identify(sources.Guess(title="Isprinsessan", authors=["Camilla Läckberg"], duration=30000))
+    assert f.sources == ["bookbeat"] and not f.sure
+    # a book in another language than the guess's isn't taken: the Danish one is no Swedish book's
+    offline.setattr(sources, "bookbeat_find", lambda titles, authors=(), most=5: [ISPRINSESSEN])
+    f = sources.identify(sources.Guess(title="Isprinsessen", authors=["Camilla Läckberg"], duration=44000, language="swedish"))
+    assert f.sources == []
+    # Audible's sure answer isn't looked past
+    asked.clear()
+    offline.setattr(sources, "audible_search", lambda *a, **k: [sources.book(
+        "audible", "B0SURESURE", asin="B0SURESURE", title="Isprinsessan", authors=["Camilla Läckberg"], runtime=47990)])
+    f = sources.identify(sources.Guess(title="Isprinsessan", authors=["Camilla Läckberg"], duration=47990))
+    assert asked == [] and f.sources == ["audible"]
+
+
+def test_bookbeats_genres():
+    def genre(*names):
+        return place.genre_of(sources.Found(title="x", authors=[], narrators=[], categories=[[n] for n in names]))
+    assert genre("Novels", "Crime", "Crime Novels") == "Thriller & Crime"
+    assert genre("Novels", "Historical Novels") == "Fiction" and genre("Classics") == "Fiction"
+    assert genre("Fantasy", "High Fantasy") == "Fantasy" and genre("Romantasy") == "Fantasy"
+    assert genre("Non-Fiction", "History") == "History" and genre("Non-Fiction", "Nature & Sciences") == "Science & Philosophy"
+    assert genre("Non-Fiction", "Economics") == "Non-fiction" and genre("Personal Development") == "Non-fiction"
+    assert genre("Biographies", "Autobiographies & Memoirs") == "Biography" and genre("Children", "From 6+") == "Children's"
+    assert genre("Comedy & Humor") == "Humor" and genre("Romaner") == "Fiction"

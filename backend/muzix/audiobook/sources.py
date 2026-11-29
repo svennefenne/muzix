@@ -4,6 +4,9 @@
 - Audnexus: Audible's chapter list for a title, with times.
 - Bonnier Audio (Swedish audiobooks): its public book search, then the book's page for the narrator, length,
   summary, genre, series and number, first year and a large cover. Asked when Audible isn't sure.
+- BookBeat (its app's open search and book API, the Swedish market, which has English and Nordic books too): the
+  narrator, length, series and number, genres, publisher, summary and a large cover. Asked when Audible (and Bonnier
+  Audio) isn't sure.
 - Apple Books (the iTunes Search API, about 20 searches a minute): a large cover, a summary, the release.
 - The Warhammer 40k Wiki (Fandom's MediaWiki API) for Black Library's books and audio dramas: first release,
   author, performers, series. Black Library's own site and Lexicanum sit behind a human check, so not those.
@@ -28,7 +31,7 @@ from .. import enrich
 
 log = logging.getLogger("muzix.audiobook")
 TIMEOUT = 20
-_gap = {"audible": 0.3, "audnexus": 0.3, "bonnier": 0.5, "apple": 3.2, "wiki": 0.4, "openlibrary": 0.5, "wikidata": 1.0}
+_gap = {"audible": 0.3, "audnexus": 0.3, "bonnier": 0.5, "bookbeat": 0.3, "apple": 3.2, "wiki": 0.4, "openlibrary": 0.5, "wikidata": 1.0}
 _last: dict[str, float] = {}
 _lock = threading.Lock()
 WARHAMMER = re.compile(r"warhammer|horus heresy|black library|siege of terra|space marine|gotrek|eisenhorn|ravenor|"
@@ -91,7 +94,8 @@ def bare_title(t: str) -> str:
 
 # ---------------------------------------------------------------- one book, from any source
 
-SOURCES = {"audible": "Audible", "bonnier": "Bonnier Audio", "apple": "Apple Books", "wiki": "Warhammer 40k Wiki"}
+SOURCES = {"audible": "Audible", "bonnier": "Bonnier Audio", "bookbeat": "BookBeat", "apple": "Apple Books",
+           "wiki": "Warhammer 40k Wiki"}
 
 
 def book(source: str, id: str, **kw) -> dict:
@@ -168,7 +172,7 @@ BONNIER_SEARCH = "https://data.bonnierforlagen.se/api/v1/public/works/search/"
 BONNIER_BOOK = re.compile(r"bonnieraudio\.se/bocker/(\d+)", re.I)
 
 
-def _bonnier_title(t: str) -> tuple[str, str]:
+def _with_subtitle(t: str) -> tuple[str, str]:
     """"Konsten att läsa tankar : hur du förstår ..." → (title, subtitle)."""
     title, _, sub = html.unescape(t or "").partition(" : ")
     return title.strip(), sub.strip()
@@ -184,7 +188,7 @@ def bonnier_search(q: str) -> list[dict]:
     for it in data.get("items", []) if isinstance(data, dict) else []:
         if not it.get("id") or not it.get("bookPath"):
             continue
-        title, sub = _bonnier_title(it.get("title", ""))
+        title, sub = _with_subtitle(it.get("title", ""))
         out.append(book("bonnier", it["id"], url=BONNIER + it["bookPath"], title=title, subtitle=sub,
                         authors=[a["name"] for a in it.get("authors") or [] if a.get("name")],
                         release=it.get("publishingDate") or "", language="swedish", publisher="Bonnier Audio",
@@ -210,7 +214,7 @@ def bonnier_book(page: str, url: str) -> dict | None:
     m = re.search(r"<h1[^>]*>(.*?)</h1>", page, re.S)
     if not m:
         return None
-    title, sub = _bonnier_title(_text(m.group(1)))
+    title, sub = _with_subtitle(_text(m.group(1)))
     intro = re.search(r'class="book__content__intro__author"(.*?)</div>', page, re.S)
     authors = [_text(a) for a in re.findall(r"<a [^>]*>(.*?)</a>", intro.group(1) if intro else "", re.S)]
     facts: dict[str, str] = {}
@@ -280,6 +284,130 @@ def bonnier_lookup(g: "Guess") -> tuple[dict, bool] | None:
     if not ranked or ranked[0][0][0] < 0.7 or ranked[0][0][1] < 0.6:
         return None
     return ranked[0][1], ranked[0][0][0] >= 0.8
+
+
+# ---------------------------------------------------------------- BookBeat
+
+BOOKBEAT_SEARCH = "https://search-api.bookbeat.com/api/appsearch/books"
+BOOKBEAT_BOOK = "https://edge.bookbeat.com/api/books/46/{}"         # 46: the Swedish market's
+BOOKBEAT_LINK = re.compile(r"bookbeat\.(?:com|se)/(?:[a-z]{2}/)?book/(?:[^/?#]*-)?(\d+)", re.I)
+
+
+def _bookbeat_cover(url: str) -> str:
+    """The cover 1400 px wide (the search gives it 400)."""
+    return re.sub(r"\?.*$", "", url) + "?w=1400" if url else ""
+
+
+def _bookbeat_people(people: list, role: str) -> list[str]:
+    return [p["displayname"].strip() for p in people or [] if p.get("role") == role and (p.get("displayname") or "").strip()]
+
+
+def _bookbeat_series(s: dict | None, title: str = "") -> list[tuple[str, str]]:
+    """{"name": "Fjällbacka", "partnumber": 1, "displaypartnumber": "1"} → [("Fjällbacka", "1")]; a book in parts
+    ("Wind and Truth (1 of 5)", displayed as 5.1) is the series' 5th."""
+    if not s or not (s.get("name") or "").strip():
+        return []
+    shown = "" if re.search(r"\(\d+ of \d+\)", title) else s.get("displaypartnumber")
+    return [(s["name"].strip(), str(shown or s.get("partnumber") or ""))]
+
+
+def bookbeat_search(q: str, author: str = "") -> list[dict]:
+    """BookBeat's audiobooks for a title (a title and a name together find nothing; ``author``, a full name, narrows
+    it). Brief: no length, publisher or genres (those are bookbeat_get's)."""
+    params = {"query": q, "market": "Sweden", "kid": "False", "format": "AudioBook", "v": 20, "offset": 0, "limit": 10}
+    if author:
+        params["author"] = author
+    d = _get("bookbeat", BOOKBEAT_SEARCH, params) or {}
+    items = (d.get("_embedded") or {}).get("books") if isinstance(d, dict) else None
+    out = []
+    for it in items or []:
+        if not it.get("id") or not it.get("title") or not it.get("audiobookisbn"):
+            continue
+        title, sub = _with_subtitle(it["title"])
+        people = (it.get("_embedded") or {}).get("contributors") or []
+        out.append(book("bookbeat", it["id"], url=it.get("shareurl") or f"https://www.bookbeat.com/se/book/{it['id']}",
+                        title=title, subtitle=sub,
+                        authors=_bookbeat_people(people, "bb-author") or [a for a in [(it.get("author") or "").strip()] if a],
+                        narrators=_bookbeat_people(people, "bb-narrator"), release=(it.get("published") or "")[:10],
+                        language=(it.get("language") or "").lower(), series=_bookbeat_series(it.get("series"), it["title"]),
+                        format=(it.get("contenttypetags") or [""])[0], image=_bookbeat_cover(it.get("image") or ""),
+                        summary=_text(it.get("description") or "")))
+    return out
+
+
+def bookbeat_book(d: dict) -> dict | None:
+    """A BookBeat book as its book API has it."""
+    if not isinstance(d, dict) or not d.get("id") or not d.get("title"):
+        return None
+    audio = next((e for e in d.get("editions") or [] if (e.get("format") or "").lower() == "audiobook"), {})
+    people = audio.get("contributors") or []
+
+    def split(v):                   # "Kerstin Ekman, Eva X" (the names when an edition doesn't list its people)
+        return [n.strip() for n in re.split(r",|&", v or "") if n.strip()]
+
+    title, sub = _with_subtitle(d["title"])
+    year = str(d.get("originalpublishyear") or "")
+    return book(
+        "bookbeat", d["id"], url=d.get("shareurl") or f"https://www.bookbeat.com/se/book/{d['id']}",
+        title=title, subtitle=(d.get("subtitle") or "").strip() or sub,
+        authors=_bookbeat_people(people, "bb-author") or split(d.get("author")),
+        narrators=_bookbeat_people(people, "bb-narrator") or split(d.get("narrator")),
+        runtime=int(d.get("audiobooklength") or 0), release=(audio.get("published") or d.get("published") or "")[:10],
+        year=year if re.fullmatch(r"(1[0-9]|20)\d\d", year) else "", format=(d.get("contenttypetags") or [""])[0],
+        publisher=(audio.get("publisher") or "").strip(), series=_bookbeat_series(d.get("series"), d["title"]),
+        # its genres in English ("Crime Novels"), as Audible's are put into ours (place.CATEGORY)
+        categories=[[n] for g in d.get("genres") or [] if (n := (g.get("nonTranslatedTitle") or g.get("name") or "").strip())],
+        image=_bookbeat_cover(d.get("cover") or ""), language=(d.get("language") or "").lower(),
+        summary=_text(d.get("summary") or d.get("shortSummary") or ""),
+    )
+
+
+def bookbeat_get(id: str) -> dict | None:
+    """A BookBeat book by its number or its page (https://www.bookbeat.com/se/book/mordets-praktik-196)."""
+    m = BOOKBEAT_LINK.search(id or "") or re.fullmatch(r"\s*(\d+)\s*", id or "")
+    return bookbeat_book(_get("bookbeat", BOOKBEAT_BOOK.format(m.group(1))) or {}) if m else None
+
+
+def bookbeat_find(titles: list[str], authors: list[str] = (), most: int = 5) -> list[dict]:
+    """BookBeat's audiobooks for the first of ``titles`` it has any for (by an author's name first, then anyone's),
+    the likeliest first, read in full."""
+    hits: dict[str, dict] = {}
+    for t in [t for t in dict.fromkeys(titles) if t]:
+        for a in [a for a in authors[:2] if a] + [""]:
+            for h in bookbeat_search(t, a):
+                hits.setdefault(h["id"], h)
+            if hits:
+                break
+        if hits:
+            break
+
+    def likely(h):
+        ts = max((sim(bare_title(h["title"]), t) for t in titles if t), default=0)
+        au = any(sim(a, b) > 0.8 for a in authors for b in h["authors"])
+        return ts + au * 0.5
+
+    out = []
+    for h in sorted(hits.values(), key=lambda h: -likely(h))[:most]:
+        p = bookbeat_get(h["id"])
+        if p:
+            p["image"], p["series"] = p["image"] or h["image"], p["series"] or h["series"]
+            out.append(p)
+    return out
+
+
+def bookbeat_lookup(g: "Guess") -> tuple[dict, bool] | None:
+    """The BookBeat book a guess is, and whether that's sure: the title, an author and (when both are known) a length
+    within a tenth; in the guess's language, when it has one (BookBeat has a book's translations too)."""
+    titles = [g.title] + g.titles[:2]
+    near = [h for h in bookbeat_find(titles, g.authors, most=3)
+            if max((sim(bare_title(h["title"]), t) for t in titles if t), default=0) >= 0.8
+            and (not g.language or not h["language"] or h["language"][:2] == g.language[:2])]
+    ranked = sorted(((_score(p, g), p) for p in near), key=lambda x: -x[0][0])
+    if not ranked or ranked[0][0][0] < 0.7 or ranked[0][0][1] < 0.6:
+        return None
+    (score, _), p = ranked[0]
+    longer = max(p["runtime"], g.duration)
+    return p, score >= 0.8 and (not p["runtime"] or not g.duration or abs(p["runtime"] - g.duration) <= 0.1 * longer)
 
 
 # ---------------------------------------------------------------- Apple Books
@@ -579,6 +707,8 @@ def _search(source: str, q: str, author: str) -> list[dict]:
         return audible_search(q, author) or audible_search("", keywords=f"{q} {author}".strip())
     if source == "bonnier":
         return bonnier_find([q], [author] if author else [])
+    if source == "bookbeat":
+        return bookbeat_find([q], [author] if author else [])
     if source == "apple":
         out: dict[str, dict] = {}
         for c in APPLE_STORES:
@@ -605,6 +735,8 @@ def get(source: str, id: str) -> dict | None:
         return audible_get(asin.upper(), store if store in STORES else "us")
     if source == "bonnier":
         return bonnier_get(id)
+    if source == "bookbeat":
+        return bookbeat_get(id) if BOOKBEAT_LINK.search(id) or re.fullmatch(r"\d+", id) else None
     if source == "apple":
         return apple_get(id) if APPLE_LINK.search(id) or re.fullmatch(r"([a-z]{2}:)?\d+", id) else None
     if source == "wiki":
@@ -750,8 +882,8 @@ def _take(f: Found, g: Guess, pick: dict):
 
 def identify(g: Guess, chosen: dict | None = None) -> Found:
     """The book a guess is, as well as the sources can tell: Audible's, or Bonnier Audio's when Audible isn't sure
-    (and the book may be Swedish); ``sure`` when one agrees on title, author and length. ``chosen``: the book the
-    admin picked, from any source (search()), taken as sure."""
+    (and the book may be Swedish), or BookBeat's when neither is; ``sure`` when one agrees on title, author and
+    length. ``chosen``: the book the admin picked, from any source (search()), taken as sure."""
     f = Found(title=g.title, authors=list(g.authors[:1]), narrators=[g.narrator] if g.narrator else [],
               series=g.series, vol=g.vol, year=g.year, language=g.language)
     if chosen:
@@ -760,6 +892,10 @@ def identify(g: Guess, chosen: dict | None = None) -> Found:
         pick, sure = _audible_pick(g)
         if not sure and g.title and (not g.language or g.language[:2] == "sw"):
             b = bonnier_lookup(g)
+            if b and (b[1] or not pick):
+                pick, sure = b
+        if not sure and g.title:
+            b = bookbeat_lookup(g)
             if b and (b[1] or not pick):
                 pick, sure = b
     if pick:

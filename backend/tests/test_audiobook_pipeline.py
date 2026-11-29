@@ -333,7 +333,7 @@ BONNIER_BOOK = sources.book("bonnier", "155255", title="Mordets praktik", author
 
 
 def test_pick_the_right_book_asks_any_source(api, monkeypatch):
-    assert [s["id"] for s in api.get("/api/admin/books/sources").json()] == ["audible", "bonnier", "apple", "wiki"]
+    assert [s["id"] for s in api.get("/api/admin/books/sources").json()] == ["audible", "bonnier", "bookbeat", "apple", "wiki"]
     monkeypatch.setattr(sources, "search", lambda source, q, author="": [BONNIER_BOOK] if source == "bonnier" else [])
     [hit] = api.get("/api/admin/books/lookup", params={"q": "Mordets praktik", "source": "bonnier"}).json()
     assert (hit["source"], hit["id"], hit["language"], hit["runtime"]) == ("bonnier", "155255", "sv", 24060)

@@ -95,7 +95,7 @@ function NeedsALook() {
             </div>
           ))}
         </div>
-      ) : <Empty title="Nothing to look at">Every book was known to Audible, Bonnier Audio, Apple Books or the Warhammer wiki.</Empty>}
+      ) : <Empty title="Nothing to look at">Every book was known to Audible, Bonnier Audio, BookBeat, Apple Books or the Warhammer wiki.</Empty>}
       {picking && <PickBook b={picking} onClose={() => setPicking(null)} />}
     </section>
   );
@@ -155,7 +155,7 @@ function PickBook({ b, onClose }: { b: Brief; onClose: () => void }) {
       </div>
       <form className="row-actions pick-search" onSubmit={(e) => { e.preventDefault(); setOpen({}); setAsk({ q, author }); }}>
         <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Title, or a link to the book"
-               aria-label="Title, or a link to the book on Audible, Bonnier Audio, Apple Books or the Warhammer wiki" />
+               aria-label="Title, or a link to the book on Audible, Bonnier Audio, BookBeat, Apple Books or the Warhammer wiki" />
         <input className="input" value={author} onChange={(e) => setAuthor(e.target.value)} placeholder="Author" aria-label="Author"
                disabled={LINK.test(q.trim())} />
         <button className="btn" type="submit"><Search size={14} /> Search</button>
