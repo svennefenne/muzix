@@ -2,8 +2,10 @@
 folder; what genre (Audible's categories put into a short list, one per author as the library has it, Warhammer
 for Black Library's), what language, and whether the library has the book already."""
 
+import json
 import os
 import re
+import unicodedata
 
 from sqlalchemy import select
 
@@ -73,6 +75,44 @@ def author_genre(root: str, author: str) -> str:
         if g != "Warhammer" and os.path.isdir(os.path.join(root, g, a)):
             return g
     return ""
+
+
+def name_key(name: str) -> str:
+    """An author's name with case, accents, dots and spaces left out: "J. R. R. Tolkien" is "J.R.R. Tolkien"."""
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKD", name or "").casefold())
+
+
+def library_name(root: str, author: str) -> str:
+    """How the library spells this author, when it has a folder for them written otherwise ("J.R.R. Tolkien" for a
+    source's "J. R. R. Tolkien"): their books stay in that one folder, under that one name. Else the name as given."""
+    key = name_key(author)
+    if not key or any(os.path.isdir(os.path.join(root, g, safe(author))) for g in GENRES):
+        return author
+    for g in GENRES:
+        try:
+            names = sorted(os.listdir(os.path.join(root, g)))
+        except OSError:
+            continue
+        for n in names:
+            folder = os.path.join(root, g, n)
+            if name_key(n) == key and os.path.isdir(folder):
+                return _spelled(folder, n)
+    return author
+
+
+def _spelled(folder: str, name: str) -> str:
+    """The author of the books in their folder as the books have it (a folder name loses a "Jr."'s dot)."""
+    for here, _, files in os.walk(folder):
+        if "metadata.json" in files:
+            try:
+                with open(os.path.join(here, "metadata.json"), encoding="utf-8") as fh:
+                    authors = json.load(fh).get("authors") or []
+            except (OSError, ValueError, AttributeError):
+                continue
+            mine = next((a for a in authors if isinstance(a, str) and safe(a) == name), None)
+            if mine:
+                return mine
+    return name
 
 
 def name_of(f: Found, narrator_too: bool = False) -> str:

@@ -138,6 +138,8 @@ def match(book_id: int, body: Match, db: Session = Depends(get_db, scope="functi
     g = sources.Guess(title=sources.bare_title(p["title"]), authors=p["authors"][:1], asin=p["asin"], duration=b.duration,
                       language=p["language"])
     f = sources.identify(g, chosen=p)
+    if f.authors:                       # as the library spells them, in their folder
+        f.authors[0] = place.library_name(root, f.authors[0])
     genre = "Warhammer" if f.warhammer else place.author_genre(root, f.authors[0] if f.authors else "") or place.genre_of(f)
     language = place.language_code(f.language)
     cover = None

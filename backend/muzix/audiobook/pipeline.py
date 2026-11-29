@@ -45,6 +45,8 @@ def file_books(ctx: jobs.JobContext, source: Path, label: str, named: bool = Fal
             continue
         try:
             language = place.language_code(f.language)
+            if f.authors:               # tagged and filed as the library spells them, in their folder
+                f.authors[0] = place.library_name(root, f.authors[0])
             author = f.authors[0] if f.authors else ""
             genre = "Warhammer" if f.warhammer else place.author_genre(root, author) or place.genre_of(f)
             dup = place.duplicate_of(f, b.guess.duration)

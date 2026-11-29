@@ -538,7 +538,13 @@ def search(q: str, request: Request, db: Session = Depends(get_db, scope="functi
         if what not in wanted:
             out[what] = []
             continue
-        own = f" AND ref IN (SELECT id FROM {model.__tablename__} WHERE kind = :kind)" if kind and what != "artist" else ""
+        if not kind:
+            own = ""
+        elif what == "artist":          # one with albums or songs of the section's own (not an Amiga composer in music)
+            own = (" AND (EXISTS (SELECT 1 FROM albums WHERE artist_id = ref AND kind = :kind)"
+                   " OR EXISTS (SELECT 1 FROM tracks WHERE artist_id = ref AND kind = :kind))")
+        else:
+            own = f" AND ref IN (SELECT id FROM {model.__tablename__} WHERE kind = :kind)"
         ids = [int(r[0]) for r in db.execute(text(
             f"SELECT ref FROM search_fts WHERE search_fts MATCH :q AND kind = :k{own} ORDER BY rank LIMIT :l"),
             {"q": fq, "k": what, "l": ask, "kind": kind})]

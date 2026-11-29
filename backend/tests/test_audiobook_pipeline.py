@@ -126,6 +126,25 @@ def test_where_a_book_goes(tmp_path):
         str(tmp_path / "Science Fiction" / "Andy Weir" / "2011 - The Martian")
 
 
+def test_an_author_the_library_spells_otherwise_is_the_librarys(tmp_path):
+    def book(*parts, authors):
+        d = tmp_path.joinpath(*parts)
+        d.mkdir(parents=True)
+        (d / "metadata.json").write_text(json.dumps({"authors": authors}))
+    book("Fantasy", "J.R.R. Tolkien", "1977 - The Silmarillion", authors=["J.R.R. Tolkien", "Christopher Tolkien"])
+    book("History", "Martin Luther King, Jr", "1958 - Stride Toward Freedom", authors=["Martin Luther King, Jr."])
+    book("Fiction", "Arturo Pérez-Reverte", "1993 - The Club Dumas", authors=["Arturo Pérez-Reverte"])
+    root = str(tmp_path)
+    assert place.library_name(root, "J. R. R. Tolkien") == "J.R.R. Tolkien"
+    assert place.library_name(root, "j.r.r. tolkien") == "J.R.R. Tolkien"
+    assert place.library_name(root, "Martin Luther King Jr.") == "Martin Luther King, Jr."     # the dot the folder lost
+    assert place.library_name(root, "Arturo Perez-Reverte") == "Arturo Pérez-Reverte"
+    assert place.library_name(root, "Christopher Tolkien") == "Christopher Tolkien"             # no folder of their own
+    assert place.library_name(root, "Andy Weir") == "Andy Weir" and place.library_name(root, "") == ""
+    book("Fantasy", "J. R. R. Tolkien", "1937 - Hobbiten", authors=["J. R. R. Tolkien"])
+    assert place.library_name(root, "J. R. R. Tolkien") == "J. R. R. Tolkien"                  # a folder just so: that one
+
+
 def test_genres_and_languages():
     assert place.genre_of(found("x", "y", categories=[["Science Fiction & Fantasy", "Fantasy", "Epic"]])) == "Fantasy"
     assert place.genre_of(found("x", "y", categories=[["Mystery, Thriller & Suspense", "Thriller & Suspense"]])) == "Thriller & Crime"
@@ -195,6 +214,24 @@ def test_an_upload_filed_and_scanned(upload, library, monkeypatch):
         assert len(lw.chapters) == 3 and lw.chapters[0]["title"] == "Chapter 1"
         assert got["Wind and Truth"].review is True          # no source knew it: the admin looks
         assert s.scalar(select(Root.last_scan).where(Root.kind == "audiobooks")) is not None   # not "scanned never"
+
+
+def test_a_book_by_an_author_the_library_spells_otherwise_goes_in_their_folder(tmp_path, library, monkeypatch):
+    theirs = library / "Fantasy" / "J.R.R. Tolkien" / "1977 - The Silmarillion"
+    theirs.mkdir(parents=True)
+    (theirs / "metadata.json").write_text(json.dumps({"authors": ["J.R.R. Tolkien"]}))
+    tone(str(tmp_path / "up" / "Hobbiten.mp3"), seconds=4, album="Hobbiten", artist="J. R. R. Tolkien")
+    monkeypatch.setattr(sources, "identify", lambda g: found("Hobbiten", "J. R. R. Tolkien", year="1937", sources=["bookbeat"],
+                                                             sure=True))         # no genre: the author's folder's
+    monkeypatch.setattr(jobs, "submit", lambda *a, **k: 0)
+    out = pipeline.file_books(Ctx(), tmp_path / "up", "a test")
+    assert [(b["folder"], b["author"], b["genre"]) for b in out["books"]] == \
+        [("Fantasy/J.R.R. Tolkien/1937 - Hobbiten", "J.R.R. Tolkien", "Fantasy")]
+    assert sorted(os.listdir(library / "Fantasy")) == ["J.R.R. Tolkien"]
+    t = MP4(str(library / "Fantasy" / "J.R.R. Tolkien" / "1937 - Hobbiten" / "Hobbiten.m4b")).tags
+    assert t["aART"] == ["J.R.R. Tolkien"] and t["\xa9ART"] == ["J.R.R. Tolkien"]
+    meta = json.load(open(library / "Fantasy" / "J.R.R. Tolkien" / "1937 - Hobbiten" / "metadata.json"))
+    assert meta["authors"] == ["J.R.R. Tolkien"]
 
 
 def test_a_book_the_library_has_goes_to_duplicates(upload, library, monkeypatch):
