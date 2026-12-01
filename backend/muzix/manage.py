@@ -1174,9 +1174,11 @@ def _merging(s, ids: list[int], fields: dict) -> dict:
         raise ManageError("The albums have to be in the same music library folder")
     folders = {a.id: album_dir(sorted(t.path for t in rows[a.id])) for a in albums}
     folder = folders[first.id]
-    paths = {a.id: {t.path for t in rows[a.id]} for a in albums}
+    # a folder is the merge's own when every song in it is one being merged: an album and its bonus disc filed as two
+    # in one folder (In Absentia) share theirs
+    merging = {t.path for r in rows.values() for t in r}
     depth = len(os.path.relpath(folder, root.path).split(os.sep))
-    if depth != 3 or not _owns_folder(folder, paths[first.id], root.path):
+    if depth != 3 or not _owns_folder(folder, merging, root.path):
         raise ManageError(f"{first.title} isn't in a <Genre>/<Artist>/<Album> folder of its own, so the songs have "
                           "nowhere to go: put another album first, or file it with Edit metadata")
     new = _clean_fields({"album": fields.get("title") or first.title, "albumartist": fields.get("artist") or first.artist_name,
@@ -1194,7 +1196,7 @@ def _merging(s, ids: list[int], fields: dict) -> dict:
     # the other albums' own folders empty out: what else is in them goes to the trash, and one
     # of their names can be the merged album's
     vacated = {f for a, f in folders.items() if a != first.id and f != folder
-               and len(os.path.relpath(f, root.path).split(os.sep)) == 3 and _owns_folder(f, paths[a], root.path)}
+               and len(os.path.relpath(f, root.path).split(os.sep)) == 3 and _owns_folder(f, merging, root.path)}
     top = _filed_under(root.path, folder, new["genre"], new["genre"] != first.genre)[0]
     artist = new["albumartist"] or os.path.relpath(folder, root.path).split(os.sep)[1]
     base = target = os.path.join(root.path, top, clean(artist), album_name({"title": new["album"], "year": new["year"]}, artist))

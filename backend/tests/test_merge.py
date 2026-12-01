@@ -193,3 +193,41 @@ def test_merging_needs_two_music_albums_of_ours(mandylion):
         manage.merge_plan([first, first], {})
     with pytest.raises(manage.ManageError, match="isn't there"):
         manage.merge_plan([first, 999999], {})
+
+
+def test_an_album_and_its_bonus_disc_in_one_folder_merge(mandylion):
+    """In Absentia and In Absentia [Bonus Disc] filed as two albums in one folder: neither has the folder to itself,
+    but the songs that share it are all being merged, so it's the merged album's."""
+    top = mandylion[0]
+    pt = os.path.join(top, "Rock/Porcupine Tree")
+    folder = os.path.join(pt, "Porcupine Tree - 2002 - In Absentia")
+    for n, title in ((1, "Blackest Eyes"), (2, "Trains")):
+        song(os.path.join(folder, f"1-{n}. Porcupine Tree - In Absentia - {title} (2002).wav"), title=title,
+             artist="Porcupine Tree", albumartist="Porcupine Tree", album="In Absentia", track_no=n, disc_no=1, year=2002,
+             genre="Progressive Rock")
+    for n, title in ((1, "Drown With Me"), (2, "Chloroform")):
+        song(os.path.join(folder, f"2-{n}. Porcupine Tree - In Absentia - {title} (2002).wav"), title=title,
+             artist="Porcupine Tree", albumartist="Porcupine Tree", album="In Absentia [Bonus Disc]", track_no=n,
+             disc_no=2, year=2002, genre="Rock")
+    with db.session() as s:
+        root_id = s.scalar(select(Root.id))
+    scan(root_id)
+    with db.session() as s:
+        ids = {a.title: a.id for a in s.scalars(select(Album).where(Album.folder == folder))}
+    assert sorted(ids) == ["In Absentia", "In Absentia [Bonus Disc]"]
+    before = tree(pt)
+
+    plan = manage.merge_plan([ids["In Absentia"], ids["In Absentia [Bonus Disc]"]], {})
+    assert plan["folder"] == os.path.relpath(folder, top) and plan["discs"] == 2 and plan["trashed"] == []
+
+    r = manage.merge_albums([ids["In Absentia"], ids["In Absentia [Bonus Disc]"]], {})
+    assert tree(pt) == before                           # all of them where they were, named as they were
+    with db.session() as s:
+        albums = list(s.scalars(select(Album).where(Album.folder == folder)))
+        assert [(a.id, a.title, a.track_count) for a in albums] == [(ids["In Absentia"], "In Absentia", 4)]
+    assert raw(os.path.join(folder, "2-2. Porcupine Tree - In Absentia - Chloroform (2002).wav"))["TALB"] == "In Absentia"
+
+    manage.undo_edit(r["edit_id"])
+    assert tree(pt) == before
+    with db.session() as s:
+        assert sorted(a.title for a in s.scalars(select(Album).where(Album.folder == folder))) == sorted(ids)

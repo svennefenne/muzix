@@ -99,8 +99,12 @@ function authorsOf(books: Book[]) {
   return all.length > 2 ? `${all.slice(0, 2).join(", ")} +${all.length - 2}` : all.join(", ");
 }
 
-const byPart = (x: Book, y: Book) =>
-  (parseFloat(x.series_part) || 1e9) - (parseFloat(y.series_part) || 1e9) || x.title.localeCompare(y.title);
+/** Its number in the series, books without one last (book 0, a prequel, comes first: not `|| 1e9`). */
+const partNo = (b: Book) => {
+  const n = parseFloat(b.series_part);
+  return Number.isNaN(n) ? 1e9 : n;
+};
+const byPart = (x: Book, y: Book) => partNo(x) - partNo(y) || x.title.localeCompare(y.title);
 
 /** The books on the shelf: a series with two or more of them here is one stack, where its first book would be (one
  * stack whoever wrote them: The Horus Heresy has many authors). */
