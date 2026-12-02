@@ -52,7 +52,7 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = commits.get()
-        versionName = "0.10.46"
+        versionName = "0.10.47"
     }
 
     buildFeatures {

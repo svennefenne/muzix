@@ -13,7 +13,7 @@ import {
 } from "../components/Browse";
 import { linkData, useChatOn } from "../chat/store";
 import { AdminCog, useAdminMode } from "../components/AdminMode";
-import { PickBox, SelectButton, usePick } from "../components/Selection";
+import { PickBox, SelectButton, usePick, useSelectAll } from "../components/Selection";
 import { DownloadButton, useDownloadItem } from "../components/DownloadButton";
 import { ShareButton, shareItems, type ShareTarget } from "../components/Share";
 import { likedCollection } from "../downloads";
@@ -373,8 +373,10 @@ export function LibraryAlbums() {
   const unfiled = admin && search.get("filter") === "uncategorized";
   const filter = unfiled ? { uncategorized: "true" } : {};
   const l = useLetters("albums", { kind: "music", ...filter }, b, ["name", "artist"]);
-  const q = usePaged<Album>(["albums", "all"], "/api/albums", { kind: "music", sort: b.sort, ...filter }, 60, l.at);
+  const params = { kind: "music", sort: b.sort, ...filter };
+  const q = usePaged<Album>(["albums", "all"], "/api/albums", params, 60, l.at);
   const total = q.data?.pages[0]?.total;
+  useSelectAll("/api/albums", params, total);
   const toggle = () => setSearch((p) => {
     const n = new URLSearchParams(p);
     n.delete("at");
@@ -588,9 +590,10 @@ function useArtist(id: number) {
 type About = { text?: string; source?: string; url?: string; links?: [string, string][]; checking?: boolean };
 const ABOUT_FROM: Record<string, string> = { discogs: "Discogs", wikipedia: "Wikipedia" };
 
-/** What Discogs (or Wikipedia) says about the artist, beside its name: as much as fits, More for the rest, with
- * where it's from and the other pages MusicBrainz links (Metal Archives). Looked up the first time the page is opened
- * (about.py), so it's asked again while that's going on; nothing shows without it. */
+/** What Discogs (or Wikipedia) says about the artist, beside its name: as much as fits, and More (at the right) for
+ * all of it with where it's from and the other pages MusicBrainz links (Metal Archives), so More is there for those
+ * even when it all fits. Looked up the first time the page is opened (about.py), so it's asked again while that's
+ * going on; nothing shows without it. */
 function ArtistAbout({ id, name }: { id: number; name: string }) {
   const q = useQuery({
     queryKey: ["artist-about", id], queryFn: () => api.get<About>(`/api/artists/${id}/about`),
@@ -635,8 +638,10 @@ function ArtistAbout({ id, name }: { id: number; name: string }) {
       <div className="kicker">About</div>
       <div className="about-text" ref={box}>{paragraphs}</div>
       <div className="about-foot">
-        {(clipped || open) && <button className="linkish" aria-expanded={open || reading} onClick={more}>{open ? "Less" : "More"}</button>}
-        {from}
+        {open && from}
+        {(clipped || open || pages.length > 0) && (
+          <button className="linkish about-more" aria-expanded={open || reading} onClick={more}>{open ? "Less" : "More"}</button>
+        )}
       </div>
       {reading && (
         <Modal className="about-modal" onClose={() => setReading(false)}>
@@ -805,7 +810,7 @@ export function ArtistPage() {
       </Discography>
       {!!a.appears_on?.length && (
         <Section title="Appears on">
-          <div className="scroller">{a.appears_on.map((x) => <AlbumCard key={x.id} a={x} />)}</div>
+          <div className="scroller" data-pick-skip>{a.appears_on.map((x) => <AlbumCard key={x.id} a={x} />)}</div>
         </Section>
       )}
     </div>
@@ -814,7 +819,9 @@ export function ArtistPage() {
 
 export function GenrePage() {
   const { name = "" } = useParams();
-  const q = usePaged<Album>(["genre-albums", name], "/api/albums", { kind: "music", genre: name, sort: "artist" });
+  const params = { kind: "music", genre: name, sort: "artist" };
+  const q = usePaged<Album>(["genre-albums", name], "/api/albums", params);
+  useSelectAll("/api/albums", params, q.data?.pages[0]?.total);
   const artists = useQuery({ queryKey: ["genre-artists", name], queryFn: () => api.get<Paged<Artist>>("/api/artists", { genre: name, sort: "albums", limit: 24 }) });
   return (
     <div className="page wide">

@@ -49,7 +49,7 @@ class AlbumTags(BaseModel):
 
 
 class SomeAlbums(BaseModel):
-    ids: list[int] = Field(min_length=1, max_length=5000)
+    ids: list[int] = Field(min_length=1, max_length=20000)     # Select all on the whole library too
 
 
 class AlbumsEdit(SomeAlbums):

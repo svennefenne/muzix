@@ -2210,6 +2210,7 @@ a.bk-title:hover { color: var(--primary); }
 .about-modal .about-full { margin-top: 14px; color: var(--text-dim); font-size: 14px; line-height: 1.65; }
 .about-modal .about-full p { margin: 0 0 .8em; white-space: pre-line; overflow-wrap: anywhere; }
 .about-modal .about-foot { margin-top: 18px; }
+.artist-about .about-foot { justify-content: flex-end; }
 .about-foot { display: flex; gap: 14px; align-items: center; min-height: 18px; font-size: 12px; }
 .about-from { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; margin-left: auto; }
 .about-from a { display: inline-flex; gap: 4px; align-items: center; color: var(--text-faint); text-decoration: none; }
@@ -2294,7 +2295,9 @@ a.bk-title:hover { color: var(--primary); }
   border-radius: 14px; border: 1px solid var(--border-strong); background: var(--surface); box-shadow: 0 16px 40px #000a;
   animation: rise .2s ease;
 }
-.select-count { margin-right: 6px; font-weight: 700; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.select-what { display: flex; align-items: baseline; gap: 12px; min-width: 0; margin-right: 6px; }
+.select-all { flex: none; font-size: 13px; white-space: nowrap; }
+.select-count { font-weight: 700; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :root[data-selecting] .toast { bottom: calc(var(--player-h) + var(--footer-h) + 84px); }
 .tag.gone { opacity: .55; text-decoration: line-through; }
 .tag .tag-count { margin-left: 6px; font: 600 9.5px/1 var(--font-mono); letter-spacing: .04em; color: var(--text-faint); }
@@ -2304,8 +2307,8 @@ a.bk-title:hover { color: var(--primary); }
     left: 10px; right: 10px; bottom: calc(140px + env(safe-area-inset-bottom)); transform: none; max-width: none;
     display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 6px; padding: 10px; animation-name: lift;
   }
-  .select-count { grid-column: 1 / -1; margin: 0 0 2px; text-align: center; }
+  .select-what { grid-column: 1 / -1; justify-content: center; margin: 0 0 2px; }
   .select-bar .btn { justify-content: center; padding-left: 8px; padding-right: 8px; }
-  .select-bar:has(> .select-count:only-child) { display: block; }
+  .select-bar:has(> .select-what:only-child) { display: block; }
   :root[data-selecting] .toast { bottom: calc(250px + env(safe-area-inset-bottom)); }
 }

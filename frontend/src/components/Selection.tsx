@@ -1,20 +1,23 @@
 /** Admin mode: albums selected, many at once, to give them all a genre (Change genre) or add tags to them all
  * or take tags off them all (Edit tags), from the bar at the bottom. An album is selected by the box on its
- * cover or row (or the lists' Select button); then a click selects, Shift+click a run of them as they're shown.
- * Leaving the page, Done or Escape ends it. */
+ * cover or row (or the lists' Select button); then a click selects, Shift+click a run of them as they're shown,
+ * and Select all all of them: the whole list where it comes a page at a time (useSelectAll), else those on the page
+ * (not those under `data-pick-skip`, like an artist's Appears on). Leaving the page, Done or Escape ends it. */
 
 import { useQuery } from "@tanstack/react-query";
 import { CheckSquare, Guitar, Plus, RotateCcw, Square, Tags, X } from "lucide-react";
 import { type MouseEvent, useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { create } from "zustand";
-import { api } from "../api";
+import { api, fmtNumber } from "../api";
 import { useUi } from "../store/ui";
 import { refreshAll, useAdminMode } from "./AdminMode";
 import { useTagOverview } from "./TagEditor";
 import { Loading, Modal, useMenu } from "./ui";
 
 interface Picked { id: number; title: string }
+type Params = Record<string, string | number | boolean | undefined>;
+interface Whole { total: number; load: () => Promise<Picked[]> }     // the list the page shows, all of it
 
 interface Selection {
   on: boolean;                  // selecting: a box on every album, and a click selects
@@ -22,11 +25,13 @@ interface Selection {
   anchor: number | null;        // where a Shift+click's run starts
   busy: string | null;          // what's being done to them, as it goes
   halt: boolean;                // Stop: no more after the one being done
+  whole: Whole | null;          // a list that comes a page at a time, for Select all (useSelectAll)
   start: () => void;
   stop: () => void;
   clear: () => void;
   toggle: (p: Picked) => void;
   run: (to: Picked) => void;
+  all: (these: Picked[]) => void;
   renamed: (from: number, to: number) => void;
   setBusy: (busy: string | null) => void;
 }
@@ -37,6 +42,7 @@ export const useSelection = create<Selection>((set, get) => ({
   anchor: null,
   busy: null,
   halt: false,
+  whole: null,
   start: () => set({ on: true }),
   stop: () => set({ on: false, picked: [], anchor: null }),
   clear: () => set({ picked: [], anchor: null }),
@@ -47,17 +53,53 @@ export const useSelection = create<Selection>((set, get) => ({
   // the albums from the last one clicked to this one, as the page shows them (across its sections)
   run: (to) => {
     const { anchor, picked } = get();
-    const shown = [...document.querySelectorAll<HTMLElement>("[data-pick]")]
-      .map((el) => ({ id: Number(el.dataset.pick), title: el.dataset.pickTitle || "" }));
+    const shown = onPage();
     const a = shown.findIndex((x) => x.id === anchor), b = shown.findIndex((x) => x.id === to.id);
     if (anchor === null || a < 0 || b < 0) return get().toggle(to);
     const have = new Set(picked.map((x) => x.id));
     const more = shown.slice(Math.min(a, b), Math.max(a, b) + 1).filter((x) => !have.has(x.id) && have.add(x.id));
     set({ on: true, picked: [...picked, ...more], anchor: to.id });
   },
+  all: (these) => {
+    const { picked } = get();
+    const have = new Set(picked.map((x) => x.id));
+    set({ on: true, picked: [...picked, ...these.filter((x) => !have.has(x.id) && have.add(x.id))] });
+  },
   renamed: (from, to) => set((s) => ({ picked: s.picked.map((x) => (x.id === from ? { ...x, id: to } : x)) })),
   setBusy: (busy) => set(busy ? { busy } : { busy: null, halt: false }),
 }));
+
+/** The albums on the page, in its order (its Appears on and the like left out for Select all). */
+function onPage(all = false): Picked[] {
+  return [...document.querySelectorAll<HTMLElement>("[data-pick]")]
+    .filter((el) => !all || !el.closest("[data-pick-skip]"))
+    .map((el) => ({ id: Number(el.dataset.pick), title: el.dataset.pickTitle || "" }));
+}
+
+const WHOLE_PAGE = 500;       // /api/albums' most at once
+
+/** A list shown a page at a time (Library → Albums, a genre's): Select all selects all of it, not only the
+ * pages loaded so far, asked for as `path` with these `params`; `total` is how many it holds. */
+export function useSelectAll(path: string, params: Params, total: number | undefined) {
+  const key = JSON.stringify([path, params]);
+  useEffect(() => {
+    if (total === undefined) return;
+    const mine: Whole = {
+      total,
+      load: async () => {
+        const got: Picked[] = [];
+        for (let offset = 0; ; offset += WHOLE_PAGE) {
+          const page = await api.get<{ total: number; items: { id: number; title: string; peer?: string | null }[] }>(
+            path, { ...params, limit: WHOLE_PAGE, offset });
+          got.push(...page.items.filter((a) => !a.peer).map((a) => ({ id: a.id, title: a.title })));     // a friend's: not ours to change
+          if (page.items.length < WHOLE_PAGE || offset + WHOLE_PAGE >= page.total) return got;
+        }
+      },
+    };
+    useSelection.setState({ whole: mine });
+    return () => { if (useSelection.getState().whole === mine) useSelection.setState({ whole: null }); };
+  }, [key, total]);   // eslint-disable-line react-hooks/exhaustive-deps
+}
 
 function pick(e: MouseEvent, p: Picked) {
   e.preventDefault();
@@ -176,14 +218,17 @@ async function undoAll(edits: number[]) {
 /** The bar at the bottom while selecting: how many, Change genre, Edit tags, and Done. */
 export function SelectionBar() {
   const admin = useAdminMode();
-  const { on, picked, busy } = useSelection();
+  const { on, picked, busy, whole } = useSelection();
   const showMenu = useMenu((s) => s.show);
   const notify = useUi((s) => s.notify);
   const [tags, setTags] = useState(false);
+  const [gathering, setGathering] = useState(false);
+  const [allAt, setAllAt] = useState<number | null>(null);    // how many Select all came to (a friend's albums aren't)
   const { pathname } = useLocation();
   useEffect(() => {
     if (!useSelection.getState().busy) useSelection.getState().stop();
   }, [pathname]);
+  useEffect(() => { if (!on) setAllAt(null); }, [on]);
   useEffect(() => {
     document.documentElement.toggleAttribute("data-selecting", on && admin);
     if (!on) return;
@@ -195,6 +240,20 @@ export function SelectionBar() {
   }, [on, admin]);
   if (!on || !admin) return null;
   const n = picked.length;
+  const total = whole ? whole.total : new Set(onPage(true).map((x) => x.id)).size;
+  const canAll = !busy && n < total && n !== allAt;
+  const selectAll = async () => {
+    setGathering(true);
+    try {
+      const these = whole ? await whole.load() : onPage(true);
+      useSelection.getState().all(these);
+      setAllAt(useSelection.getState().picked.length);
+    } catch (err) {
+      notify((err as Error).message, "error");
+    } finally {
+      setGathering(false);
+    }
+  };
   const touch = matchMedia("(pointer: coarse)").matches;
   const genres = async (e: MouseEvent) => {
     const at = { clientX: e.clientX, clientY: e.clientY, target: e.currentTarget };
@@ -211,9 +270,18 @@ export function SelectionBar() {
   };
   return (
     <div className="select-bar" role="toolbar" aria-label="Selected albums">
-      <span className="select-count" aria-live="polite">
-        {busy || (n ? `${albums(n)} selected` : touch ? "Tap albums to select them" : "Select albums: click them, Shift+click for a run")}
-      </span>
+      <div className="select-what">
+        <span className="select-count" aria-live="polite">
+          {busy || (gathering ? "Selecting all…" : n ? `${albums(n)} selected`
+            : touch ? "Tap albums to select them" : "Select albums: click them, Shift+click for a run")}
+        </span>
+        {canAll && (
+          <button className="linkish select-all" disabled={gathering} onClick={() => void selectAll()}
+                  data-tip={whole ? `All ${albums(total)} in this list, not only those loaded so far` : `All ${albums(total)} on this page`}>
+            Select all{whole ? ` ${fmtNumber(total)}` : ""}
+          </button>
+        )}
+      </div>
       {busy ? (
         <button className="btn" onClick={() => useSelection.setState({ halt: true })}>Stop</button>
       ) : <>
