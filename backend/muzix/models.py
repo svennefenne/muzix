@@ -575,6 +575,19 @@ class BandcampTags(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class ArtistAbout(Base):
+    """What an artist's page says about them (about.py): Discogs' profile of them, or the lead of their Wikipedia
+    article, and where it's from ("" when neither had anything: asked again after a while); and other pages about them
+    MusicBrainz links (Metal Archives)."""
+    __tablename__ = "artist_about"
+    artist_id: Mapped[int] = mapped_column(ForeignKey("artists.id", ondelete="CASCADE"), primary_key=True)
+    text: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(16), default="")         # discogs | wikipedia
+    url: Mapped[str] = mapped_column(String(1024), default="")          # the page it's from
+    links: Mapped[list | None] = mapped_column(JSON, nullable=True)     # [[name, url], ...]: more about them
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class Traffic(Base):
     """What Muzix sent out on a day (the server's own), to a device, of a kind: music, audiobooks, podcasts,
     radio, pictures or other (the app's pages and lists). traffic.py counts it; the admin's Data page shows it."""

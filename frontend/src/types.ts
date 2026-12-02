@@ -47,7 +47,9 @@ export interface Lyrics {
 
 export type LibraryView = "genres" | "artists" | "albums";
 export type DisplayMode = "list" | "grid" | "gallery";
-export interface BrowsePref { display?: DisplayMode; sort?: string; hide_finished?: boolean; collapsed?: boolean;
+/** An artist's discography can also show each album with its songs (album list). */
+export type DiscoView = DisplayMode | "albums";
+export interface BrowsePref { display?: DiscoView; sort?: string; hide_finished?: boolean; collapsed?: boolean;
   scope?: "national" | "international" }
 
 /** The parts of Muzix a server can do without (modules.ts). */
@@ -94,6 +96,7 @@ export interface Track {
   tags: string[];
   item_id?: number;
   peer?: string | null;       // the server in the Library Network it's from (null: this one's)
+  plays?: number;             // how often it was played on this server, by everyone (an album's songs)
 }
 
 export interface Album {
@@ -113,6 +116,8 @@ export interface Album {
   peer?: string | null;       // the server in the Library Network it's from (null: this one's)
   release_type?: "album" | "ep" | "single";   // backend/muzix/releases.py (none from an older server: an album)
   release_guessed?: boolean;  // not from the tags (MusicBrainz's) or an admin: from the title or the length
+  plays?: number;             // an artist's page: how often its songs were played on this server, by everyone
+  likes?: number;             // and how often it was saved and its songs liked
 }
 
 export interface AlbumDetail extends Album {

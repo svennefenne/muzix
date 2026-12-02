@@ -66,13 +66,46 @@ def album_tags(db: Session, album_ids) -> dict:
     return out
 
 
-def tracks_json(db: Session, user: User, tracks: list[Track]) -> list[dict]:
+def tracks_json(db: Session, user: User, tracks: list[Track], with_plays: bool = False) -> list[dict]:
+    """`with_plays`: each with how often it was played here, by everyone (`plays`)."""
     lk = liked(db, user, "track")
     # each song's own artist, when it has a page here: a compilation's songs aren't Various Artists' (credits.py)
     who = credits.credit(db, tracks)
     tags = artist_tags(db, who.values())
     own = album_tags(db, {t.album_id for t in tracks})
-    return [serial.track(t, lk, tags, who, own) for t in tracks]
+    out = [serial.track(t, lk, tags, who, own) for t in tracks]
+    if with_plays:
+        n = played_here(db, [t.id for t in tracks])
+        for d in out:
+            d["plays"] = n.get(d["id"], 0)
+    return out
+
+
+def played_here(db: Session, ids, of: str = "track") -> dict[int, int]:
+    """{id: plays} of these songs (or albums, `of` "album"): how often they were played on this server, by everyone."""
+    ids = list(ids)
+    if not ids:
+        return {}
+    if of == "album":
+        q = select(Track.album_id, func.count()).join(PlayEvent, PlayEvent.track_id == Track.id).where(Track.album_id.in_(ids)) \
+            .group_by(Track.album_id)
+    else:
+        q = select(PlayEvent.track_id, func.count()).where(PlayEvent.track_id.in_(ids)).group_by(PlayEvent.track_id)
+    return dict(db.execute(q).all())
+
+
+def liked_here(db: Session, album_ids) -> dict[int, int]:
+    """{album id: likes}: how often each album was saved and its songs liked on this server, by everyone."""
+    ids = list(album_ids)
+    if not ids:
+        return {}
+    out = dict(db.execute(select(Like.item_id, func.count()).where(Like.item_type == "album", Like.item_id.in_(ids))
+                          .group_by(Like.item_id)).all())
+    songs = db.execute(select(Track.album_id, func.count()).join(Like, and_(Like.item_type == "track", Like.item_id == Track.id))
+                       .where(Track.album_id.in_(ids)).group_by(Track.album_id))
+    for album_id, n in songs:
+        out[album_id] = out.get(album_id, 0) + n
+    return out
 
 
 def on_system(system: str):
@@ -184,7 +217,7 @@ def album(album_id: int, db: Session = Depends(get_db_with_copies, scope="functi
     lk = liked(db, user, "album")
     colors = mirror.colors(a.art)
     own = album_tags(db, [a.id]).get(a.id)
-    return {**serial.album(a, lk), "tracks": tracks_json(db, user, tracks), "offset": offset,
+    return {**serial.album(a, lk), "tracks": tracks_json(db, user, tracks, with_plays=True), "offset": offset,
             "more": [serial.album(m, lk) for m in more], "colors": colors,
             "folder": "" if a.peer_id else a.folder,
             # its own tags (the admin's, for it alone) or its artist's
@@ -273,13 +306,27 @@ def artist(artist_id: int, db: Session = Depends(get_db, scope="function"), user
     from .. import releases
     if releases.unchecked(db, artist_id):
         releases.check_artist(artist_id)
+    # how often each was played and liked here, by everyone: the discography sorts by them
+    ids = [x.id for x in albums_]
+    played, likes = played_here(db, ids, "album"), liked_here(db, ids)
     return {**serial.artist(a, liked(db, user, "artist"), len(albums_)),
             "tag_groups": tagging.groups(db, a),
-            "albums": [serial.album(x, lk) for x in albums_],
+            "albums": [{**serial.album(x, lk), "plays": played.get(x.id, 0), "likes": likes.get(x.id, 0)} for x in albums_],
             # others' albums with songs of theirs: compilations, guest spots
             "appears_on": [serial.album(x, lk) for x in credits.appears_on(db, a)],
             "top_tracks": tracks_json(db, user, top),
             "checking": releases.checking(artist_id)}     # the page asks again until it's done
+
+
+@router.get("/artists/{artist_id}/about")
+def artist_about(artist_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """What the artist's page says about them (about.py): {text, source, url}; {checking: true} while it's looked up
+    the first time (the page asks again)."""
+    from .. import about
+    a = db.get(Artist, artist_id)
+    if a is None:
+        raise HTTPException(404, "No such artist")
+    return about.get(db, a)
 
 
 @router.get("/tracks")

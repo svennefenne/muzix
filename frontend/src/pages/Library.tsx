@@ -1,11 +1,14 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { ChevronRight, Disc3, Heart, ListPlus, Mic2, MoreVertical, Pause, Play, Plus, Shuffle, Tags, Trash2, UserRound } from "lucide-react";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ChevronRight, Disc3, ExternalLink, Heart, LayoutList, ListEnd, ListPlus, ListStart, Mic2, MoreHorizontal, MoreVertical, Pause, Play, Plus,
+  Shuffle, Tags, Trash2, UserRound,
+} from "lucide-react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, NavLink, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fmtLong, fmtNumber, sized } from "../api";
 import { playAlbum, playRandom, playTracks, queryClient, toggleLike, usePlaylistPicker } from "../actions";
 import {
-  ALBUM_SORTS, AlbumItems, ARTIST_SORTS, ArtistItems, DisplaySwitch, GENRE_SORTS, GenreItems, Segmented, SortMenu,
+  ALBUM_SORTS, AlbumItems, ARTIST_SORTS, ArtistItems, DISPLAY_MODES, DisplaySwitch, GENRE_SORTS, GenreItems, Segmented, SortMenu,
   useBrowse, useStuck, type Choice,
 } from "../components/Browse";
 import { linkData, useChatOn } from "../chat/store";
@@ -23,7 +26,7 @@ import { Art, Display, Empty, FromPeer, Kicker, Loading, Modal, Section, useInVi
 import { useSectionOfPage } from "../search/here";
 import { useUi } from "../store/ui";
 import type {
-  Album, AlbumDetail, Artist, ArtistDetail, FilePlaylist, FilePlaylistDetail, Genre, LibraryView, Paged, Playlist,
+  Album, AlbumDetail, Artist, ArtistDetail, DiscoView, FilePlaylist, FilePlaylistDetail, Genre, LibraryView, Paged, Playlist,
   TagDetail, Track,
 } from "../types";
 
@@ -441,6 +444,15 @@ export function Playlists() {
 
 // ---------------------------------------------------------------- detail pages
 
+/** An album to download to the app: every one of its songs, however many the page has. */
+async function albumDownload(a: AlbumDetail) {
+  const full = a.track_count > a.tracks.length ? await api.get<AlbumDetail>(`/api/albums/${a.id}`, { limit: 5000 }) : a;
+  return { id: `album:${a.id}`, kind: "album" as const, title: a.title, subtitle: a.artist, art: a.art, path: `/album/${a.id}`,
+           pages: { [`/api/albums/${a.id}`]: full }, items: full.tracks.map(fromTrack) };
+}
+
+const releaseName = (a: Album) => (a.kind === "vgm" ? "Game / collection" : ({ album: "Album", ep: "EP", single: "Single" })[releaseOf(a)]);
+
 export function AlbumPage() {
   const { id } = useParams();
   const q = useQuery({ queryKey: ["album", Number(id)], queryFn: () => api.get<AlbumDetail>(`/api/albums/${id}`) });
@@ -452,12 +464,7 @@ export function AlbumPage() {
   const here = usePlayer((s) => s.current()?.albumId === Number(id));
   const playing = usePlayer((s) => s.current()?.albumId === Number(id) && (s.playing || s.buffering));
   const showMenu = useMenu((s) => s.show);
-  const makeDownload = async () => {
-    const a = q.data!;
-    const full = a.track_count > a.tracks.length ? await api.get<AlbumDetail>(`/api/albums/${a.id}`, { limit: 5000 }) : a;
-    return { id: `album:${a.id}`, kind: "album" as const, title: a.title, subtitle: a.artist, art: a.art, path: `/album/${a.id}`,
-             pages: { [`/api/albums/${a.id}`]: full }, items: full.tracks.map(fromTrack) };
-  };
+  const makeDownload = () => albumDownload(q.data!);
   const download = useDownloadItem(`album:${id}`, q.data?.title ?? "", makeDownload);
   // the search field searches the album's own section: VGM's for a game, else music's
   useSectionOfPage(q.data ? (q.data.kind === "vgm" ? "vgm" : "music") : null);
@@ -483,7 +490,7 @@ export function AlbumPage() {
       <div className="detail-head">
         <Art src={a.art} name={a.title} size={600} peer={a.peer} link={linkData("album", a.id, a.title, a.artist, a.art)} />
         <div style={{ minWidth: 0 }}>
-          <Kicker parts={[a.kind === "vgm" ? "Game / collection" : ({ album: "Album", ep: "EP", single: "Single" })[releaseOf(a)], a.genre, formats]} />
+          <Kicker parts={[releaseName(a), a.genre, formats]} />
           <Display l1={a.title} small />
           <div className="detail-meta">
             {a.artist_id ? <Link to={`/artist/${a.artist_id}`}><b>{a.artist}</b></Link> : <b>{a.artist}</b>}
@@ -558,11 +565,194 @@ function useArtist(id: number) {
   return q;
 }
 
+type About = { text?: string; source?: string; url?: string; links?: [string, string][]; checking?: boolean };
+const ABOUT_FROM: Record<string, string> = { discogs: "Discogs", wikipedia: "Wikipedia" };
+
+/** What Discogs (or Wikipedia) says about the artist, beside its name: as much as fits, More for the rest, with
+ * where it's from and the other pages MusicBrainz links (Metal Archives). Looked up the first time the page is opened
+ * (about.py), so it's asked again while that's going on; nothing shows without it. */
+function ArtistAbout({ id, name }: { id: number; name: string }) {
+  const q = useQuery({
+    queryKey: ["artist-about", id], queryFn: () => api.get<About>(`/api/artists/${id}/about`),
+    refetchInterval: (query) => (query.state.data?.checking ? 3000 : false), retry: false, staleTime: 3_600_000,
+  });
+  const [open, setOpen] = useState(false);          // the rest of it below, where it's under the name
+  const [reading, setReading] = useState(false);    // or in a window, beside the name (the page doesn't jump)
+  const [clipped, setClipped] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const text = q.data?.text || "";
+  useEffect(() => { setOpen(false); setReading(false); }, [id]);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const look = () => setClipped(el.scrollHeight > el.clientHeight + 2);
+    look();
+    const ro = new ResizeObserver(look);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [text]);
+  if (!text) return null;
+  const paragraphs = text.split(/\n{2,}/).map((p, i) => <p key={i}>{p}</p>);
+  const pages: [string, string][] = [
+    ...(q.data?.url ? [[ABOUT_FROM[q.data.source || ""] || "Source", q.data.url] as [string, string]] : []),
+    ...(q.data?.links || []),
+  ];
+  const from = pages.length > 0 && (
+    <span className="about-from">
+      {pages.map(([label, url]) => (
+        <a key={url} href={url} target="_blank" rel="noreferrer">{label} <ExternalLink size={11} aria-hidden /></a>
+      ))}
+    </span>
+  );
+  const more = () => {
+    const head = box.current?.closest(".detail-head");
+    const beside = !!head && getComputedStyle(head).gridTemplateColumns.split(" ").length > 2;
+    if (beside) setReading(true);
+    else setOpen(!open);
+  };
+  return (
+    <section className={`artist-about${open ? " open" : ""}${clipped && !open ? " clipped" : ""}`} aria-label={`About ${name}`}>
+      <div className="kicker">About</div>
+      <div className="about-text" ref={box}>{paragraphs}</div>
+      <div className="about-foot">
+        {(clipped || open) && <button className="linkish" aria-expanded={open || reading} onClick={more}>{open ? "Less" : "More"}</button>}
+        {from}
+      </div>
+      {reading && (
+        <Modal className="about-modal" onClose={() => setReading(false)}>
+          <div className="kicker">About</div>
+          <div className="h2">{name}</div>
+          <div className="about-full">{paragraphs}</div>
+          <div className="about-foot">
+            <button className="btn ghost" onClick={() => setReading(false)}>Close</button>
+            {from}
+          </div>
+        </Modal>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- an artist's discography
+
+const DISCO = "artist.discography";        // its sort and view, the same on every artist's page
+const DISCO_SORTS: [string, string][] = [
+  ["year", "Newest first"], ["year_asc", "Oldest first"], ["name", "Title"], ["played", "Most played"], ["liked", "Most liked"],
+  ["added", "Recently added"],
+];
+const DISCO_VIEWS: Choice<DiscoView>[] = [
+  DISPLAY_MODES[0],
+  { value: "albums", label: "Album list", icon: <LayoutList size={14} />, title: "Album list: each album with its songs" },
+  DISPLAY_MODES[1], DISPLAY_MODES[2],
+];
+const byTitle = (x: Album, y: Album) => x.title.localeCompare(y.title, undefined, { sensitivity: "base", numeric: true });
+const newest = (x: Album, y: Album) => y.year - x.year || byTitle(x, y);
+// played and liked: how often on this server, by everyone (the artist's albums carry it)
+const DISCO_ORDER: Record<string, (x: Album, y: Album) => number> = {
+  year: newest,
+  year_asc: (x, y) => (x.year > 0 ? 0 : 1) - (y.year > 0 ? 0 : 1) || x.year - y.year || byTitle(x, y),   // no year last
+  name: byTitle,
+  played: (x, y) => (y.plays ?? 0) - (x.plays ?? 0) || newest(x, y),
+  liked: (x, y) => (y.likes ?? 0) - (x.likes ?? 0) || newest(x, y),
+  added: (x, y) => (y.added_at ?? "").localeCompare(x.added_at ?? "") || newest(x, y),
+};
+
+/** An album of an artist's album list: its cover, title and buttons above its songs, with how often each was played
+ * here. The songs are asked for as it comes near the screen, and asked again (after a like, say) only while it's
+ * near: a long discography doesn't ask for every album at once. */
+function AlbumBlock({ a }: { a: Album }) {
+  const ref = useRef<HTMLElement>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => setNear(e.isIntersecting),
+                                        { root: el.closest(".frame-scroll"), rootMargin: "600px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  const q = useQuery({ queryKey: ["album", a.id], queryFn: () => api.get<AlbumDetail>(`/api/albums/${a.id}`), enabled: near });
+  const full = () => queryClient.fetchQuery({ queryKey: ["album", a.id], queryFn: () => api.get<AlbumDetail>(`/api/albums/${a.id}`) });
+  const here = usePlayer((s) => s.current()?.albumId === a.id);
+  const playing = usePlayer((s) => s.current()?.albumId === a.id && (s.playing || s.buffering));
+  const [liked, setLiked] = useState<boolean | null>(null);
+  const isLiked = liked ?? a.liked;
+  const showMenu = useMenu((s) => s.show);
+  const pick = usePlaylistPicker((s) => s.open);
+  const nav = useNavigate();
+  const chat = useChatOn();
+  const download = useDownloadItem(`album:${a.id}`, a.title, async () => albumDownload(await full()));
+  const share: ShareTarget = { kind: "album", id: a.id, title: a.title, sub: a.artist, art: a.art, path: `/album/${a.id}`, peer: a.peer,
+                               chat: { kind: "album", id: a.id, title: a.title, sub: a.artist, art: a.art } };
+  const more: MenuItem[] = [
+    { label: "Play next", icon: <ListStart size={16} />, onClick: async () => engine.enqueue((await full()).tracks.map(fromTrack), true) },
+    { label: "Add to queue", icon: <ListEnd size={16} />, onClick: async () => engine.enqueue((await full()).tracks.map(fromTrack)) },
+    { label: "Add to playlist…", icon: <ListPlus size={16} />, onClick: async () => pick((await full()).tracks.map((t) => t.id)) },
+    ...shareItems(share, chat),
+    ...(download ? [download] : []),
+    { sep: true },
+    { label: "Go to album", icon: <Disc3 size={16} />, onClick: () => nav(`/album/${a.id}`) },
+  ];
+  const tracks = q.data?.tracks;
+  return (
+    <section className="disco-album" ref={ref} aria-label={a.title}>
+      <div className="disco-album-head">
+        <Link to={`/album/${a.id}`} className="disco-album-art" aria-label={`Open ${a.title}`}>
+          <Art src={a.art} name={a.title} size={300} peer={a.peer} link={linkData("album", a.id, a.title, a.artist, a.art)} />
+        </Link>
+        <div className="disco-album-info">
+          <Link to={`/album/${a.id}`} className="disco-album-title">{a.title}</Link>
+          <div className="detail-meta">
+            <span>{releaseName(a)}</span>
+            {a.year > 0 && <span className="dotsep">{a.year}</span>}
+            <span className="dotsep">{fmtNumber(a.track_count)} {a.track_count === 1 ? "song" : "songs"}</span>
+            {!!a.plays && <span className="dotsep" data-tip="Played on this server, by everyone">{fmtNumber(a.plays)} plays</span>}
+            {a.peer && <FromPeer peer={a.peer} />}
+          </div>
+          <div className="disco-album-actions">
+            <button className="btn accent round" aria-label={playing ? `Pause ${a.title}` : `Play ${a.title}`}
+                    data-tip={playing ? "Pause" : here ? "Play on" : `Play ${a.title}`}
+                    onClick={() => (here ? engine.toggle() : playAlbum(a.id))}>
+              {playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
+            </button>
+            <button className={`mini big ${isLiked ? "liked" : ""}`} aria-label={isLiked ? `Remove ${a.title} from your library` : `Save ${a.title} to your library`}
+                    aria-pressed={isLiked} data-tip={isLiked ? "Saved in your library: click to remove it" : "Save the album to your library"}
+                    onClick={async () => setLiked(await toggleLike("album", a.id, isLiked))}>
+              <Heart size={20} fill={isLiked ? "currentColor" : "none"} />
+            </button>
+            <button className="mini big" aria-label={`More for ${a.title}`} data-tip="More: queue, playlist, share, download"
+                    onClick={(e) => showMenu(e, more)}>
+              <MoreHorizontal size={20} />
+            </button>
+            <AdminCog kind="album" id={a.id} title={a.title} className="inline" peer={a.peer} />
+          </div>
+        </div>
+      </div>
+      {tracks ? <>
+        <TrackList tracks={tracks} showAlbum={false} numbered="track" plays />
+        {q.data!.track_count > tracks.length && (
+          <Link to={`/album/${a.id}`} className="linkish disco-album-rest">All {fmtNumber(q.data!.track_count)} songs on the album's page</Link>
+        )}
+      </> : <div className="disco-album-wait" style={{ height: 40 + Math.min(a.track_count, 1000) * 52 }} aria-busy />}
+    </section>
+  );
+}
+
 export function ArtistPage() {
   const { id } = useParams();
   const q = useArtist(Number(id));
+  const b = useBrowse(DISCO, DISCO_SORTS, "year");
+  const view: DiscoView = useUi((s) => s.browse[DISCO]?.display) || "gallery";
+  const setBrowse = useUi((s) => s.setBrowse);
+  const albums = useMemo(() => [...(q.data?.albums ?? [])].sort(DISCO_ORDER[b.sort] ?? newest), [q.data?.albums, b.sort]);
   if (!q.data) return <div className="page"><Loading /></div>;
   const a = q.data;
+  const tools = (
+    <>
+      <SortMenu value={b.sort} options={DISCO_SORTS} onChange={b.setSort} />
+      <Segmented label="View" value={view} options={DISCO_VIEWS} onChange={(v) => setBrowse(DISCO, { display: v })} iconsOnPhone />
+    </>
+  );
   return (
     <div className="page">
       <div className="detail-head">
@@ -581,12 +771,14 @@ export function ArtistPage() {
             <AdminCog kind="artist" id={a.id} title={a.name} className="inline" />
           </div>
         </div>
+        <ArtistAbout id={a.id} name={a.name} />
       </div>
       <Section kicker={a.top_tracks.length ? "Most played" : ""} title="Top songs">
         <TrackList tracks={a.top_tracks} showArt />
       </Section>
-      <Discography title="Discography" albums={a.albums}>
-        {(xs) => <div className="grid">{xs.map((x) => <AlbumCard key={x.id} a={x} />)}</div>}
+      <Discography title="Discography" albums={albums} tools={tools}>
+        {(xs) => (view === "albums" ? <div className="disco-albums">{xs.map((x) => <AlbumBlock key={x.id} a={x} />)}</div>
+          : <AlbumItems items={xs} display={view} byArtist />)}
       </Discography>
       {!!a.appears_on?.length && (
         <Section title="Appears on">

@@ -2196,3 +2196,74 @@ a.bk-title:hover { color: var(--primary); }
   .pick-search { flex-wrap: wrap; }
 }
 .lrow .l-sm .blabels { margin-top: 5px; }
+
+/* ---------------------------------------------------------------- an artist's page: about them */
+
+/* what Discogs or Wikipedia says about the artist, beside the name, as tall as the picture: More scrolls the rest */
+.detail-head:has(> .artist-about) { grid-template-columns: 230px minmax(0, 1fr) minmax(0, 1.3fr); }
+.artist-about { align-self: stretch; display: flex; flex-direction: column; gap: 10px; min-width: 0; height: 230px; }
+.artist-about .about-text { flex: 1; min-height: 0; overflow: hidden; color: var(--text-dim); font-size: 13.5px; line-height: 1.6; }
+.artist-about .about-text p { margin: 0 0 .7em; white-space: pre-line; overflow-wrap: anywhere; }
+.artist-about .about-text p:last-child { margin-bottom: 0; }
+.artist-about.clipped .about-text { mask-image: linear-gradient(to bottom, #000 72%, transparent); }
+.about-modal { width: min(640px, 100%); }
+.about-modal .about-full { margin-top: 14px; color: var(--text-dim); font-size: 14px; line-height: 1.65; }
+.about-modal .about-full p { margin: 0 0 .8em; white-space: pre-line; overflow-wrap: anywhere; }
+.about-modal .about-foot { margin-top: 18px; }
+.about-foot { display: flex; gap: 14px; align-items: center; min-height: 18px; font-size: 12px; }
+.about-from { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; margin-left: auto; }
+.about-from a { display: inline-flex; gap: 4px; align-items: center; color: var(--text-faint); text-decoration: none; }
+.about-from a:hover { color: var(--primary); }
+
+@container page (max-width: 1060px) {   /* too narrow for three columns: under the name, the whole width */
+  .detail-head:has(> .artist-about) { grid-template-columns: 230px minmax(0, 1fr); }
+  .artist-about { grid-column: 1 / -1; height: auto; }
+  .artist-about .about-text { max-height: calc(1.6em * 6); }
+  .artist-about.open .about-text { max-height: none; overflow: visible; padding-right: 0; }
+}
+@media (max-width: 860px) {
+  .detail-head:has(> .artist-about) { grid-template-columns: 1fr; }
+}
+
+/* ---------------------------------------------------------------- an artist's page: its discography's views */
+
+/* the type chips at the left under the heading, sort and view at the right */
+.disco-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin: 0 0 20px; }
+.disco-bar .disco-chips { margin: 0; justify-content: flex-start; }
+.disco-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-left: auto; }
+.l-num.faint { color: var(--text-faint); }
+
+/* album list: each album's cover (150px), title and buttons above its songs */
+.disco-albums { display: flex; flex-direction: column; gap: 44px; }
+.disco-album-head { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 24px; align-items: end; margin-bottom: 12px; }
+.disco-album-art { display: block; border-radius: calc(var(--radius) * .7); }
+.disco-album-art .art { box-shadow: 0 12px 32px #0009; }
+.disco-album-info { min-width: 0; }
+.disco-album-title {
+  display: block; font: 900 clamp(22px, 2.4vw, 30px)/1.08 var(--font-display); text-transform: var(--display-case);
+  letter-spacing: .01em; overflow-wrap: anywhere;
+}
+.disco-album-title:hover { text-decoration: underline; text-underline-offset: 4px; }
+.disco-album-info .detail-meta { margin: 8px 0 14px; }
+.disco-album-actions { display: flex; align-items: center; gap: 10px; }
+.disco-album-actions .btn.round { width: 44px; height: 44px; }
+.mini.big { width: 38px; height: 38px; border-radius: 50%; }
+.disco-album-wait { border-radius: 8px; background: color-mix(in srgb, var(--surface) 35%, transparent); }
+.disco-album-rest { display: inline-block; margin: 10px 0 0 10px; font-size: 13px; }
+
+/* the songs' plays, between title and length */
+.trow.no-album.with-plays { grid-template-columns: 38px minmax(0, 1fr) 96px 70px 64px; }
+.trow.with-plays:not(.no-album) { grid-template-columns: 38px minmax(0, 1.6fr) minmax(0, 1fr) 96px 70px 64px; }
+.t-plays { font: 500 12.5px/1 var(--font-mono); color: var(--text-dim); text-align: right; }
+.trow.head .t-plays { font: inherit; }
+.t-plays.none { color: var(--text-faint); }
+
+@media (max-width: 860px) {
+  .disco-bar { gap: 10px; }
+  .disco-tools { margin-left: 0; }
+  .disco-albums { gap: 34px; }
+  .disco-album-head { grid-template-columns: 112px minmax(0, 1fr); gap: 16px; }
+  .trow.with-plays, .trow.no-album.with-plays { grid-template-columns: 20px minmax(0, 1fr); }
+  .t-main + .t-plays { margin-left: 16px; }
+  .t-plays + .t-dur { margin-left: 14px; }
+}

@@ -1,7 +1,7 @@
 import { Clock, Disc3, Heart, ListEnd, ListPlus, ListStart, MoreHorizontal, MoreVertical, Pause, Play, Trash2, User } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { fmtTime } from "../api";
+import { fmtNumber, fmtTime } from "../api";
 import { playTracks, toggleLike, usePlaylistPicker } from "../actions";
 import { linkData, useChatOn } from "../chat/store";
 import { engine } from "../player/engine";
@@ -45,9 +45,10 @@ interface Props {
   onRemove?: (t: Track) => void;
   onPlay?: (t: Track) => void;        // a row was started
   plain?: boolean;                    // no numbers, lengths or heading: the titles from the left edge (the album in the Android app)
+  plays?: boolean;                    // how often each was played on this server (Track.plays), before the length
 }
 
-export function TrackList({ tracks, showArt, showAlbum = true, numbered = "index", onRemove, onPlay, plain }: Props) {
+export function TrackList({ tracks, showArt, showAlbum = true, numbered = "index", onRemove, onPlay, plain, plays }: Props) {
   const current = usePlayer((s) => (s.index >= 0 ? s.queue[s.index]?.key : null));
   const playing = usePlayer((s) => s.playing);
   const showMenu = useMenu((s) => s.show);
@@ -79,10 +80,11 @@ export function TrackList({ tracks, showArt, showAlbum = true, numbered = "index
   let lastDisc = -1;
   return (
     <div className={`tracks ${plain ? "plain" : ""}`} role="table">
-      {!plain && <div className={`trow head ${showAlbum ? "" : "no-album"}`} role="row">
+      {!plain && <div className={`trow head ${showAlbum ? "" : "no-album"} ${plays ? "with-plays" : ""}`} role="row">
         <div style={{ textAlign: "right" }}>#</div>
         <div className="t-main">Title</div>
         {showAlbum && <div className="t-album">Album</div>}
+        {plays && <div className="t-plays" data-tip="How often it was played on this server, by everyone">Plays</div>}
         <div className="t-dur" data-tip="Length"><Clock size={13} aria-label="Length" /></div>
         <div className="t-eq" />
         <div className="t-actions" />
@@ -95,7 +97,7 @@ export function TrackList({ tracks, showArt, showAlbum = true, numbered = "index
         return (
           <div key={`${t.id}-${t.item_id ?? i}`}>
             {discHead && <div className="kicker" style={{ margin: "16px 10px 6px" }}>Disc {t.disc_no || 1}</div>}
-            <div className={`trow ${showAlbum ? "" : "no-album"} ${isCur ? "playing" : ""} ${isCur && !playing ? "paused" : ""}`}
+            <div className={`trow ${showAlbum ? "" : "no-album"} ${plays ? "with-plays" : ""} ${isCur ? "playing" : ""} ${isCur && !playing ? "paused" : ""}`}
                  role="row" data-link={linkData("track", t.id, t.title, t.artist, t.art)} onDoubleClick={() => { onPlay?.(t); playTracks(tracks, i); }}
                  onClick={rowTap(() => { onPlay?.(t); if (isCur) { if (!playing) engine.toggle(); } else playTracks(tracks, i); })}
                  onContextMenu={(e) => { e.preventDefault(); showMenu(e, menuFor(t)); }}>
@@ -125,6 +127,7 @@ export function TrackList({ tracks, showArt, showAlbum = true, numbered = "index
                 </div>
               </div>
               {showAlbum && <div className="t-album ellipsis">{t.album_id ? <Link to={`/album/${t.album_id}`}>{t.album}</Link> : t.album}</div>}
+              {plays && <div className={`t-plays ${t.plays ? "" : "none"}`}>{fmtNumber(t.plays ?? 0)}</div>}
               {!plain && <div className="t-dur">{fmtTime(t.duration)}</div>}
               {/* phones show the playing bars here, right of the time; desktops in place of the number */}
               <div className="t-eq">{isCur && <span className="eq"><i /><i /><i /></span>}</div>

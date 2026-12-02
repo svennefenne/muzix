@@ -58,7 +58,8 @@ export function useBrowse(key: string, sorts: [string, string][], defaultSort = 
   const setBrowse = useUi((s) => s.setBrowse);
   const saved = browse[key]?.sort;
   const sort = saved && sorts.some(([v]) => v === saved) ? saved : defaultSort;
-  const display: DisplayMode = browse[displayKey]?.display || "gallery";
+  const chosen = browse[displayKey]?.display;
+  const display: DisplayMode = chosen && chosen !== "albums" ? chosen : "gallery";
   return {
     sort, display,
     setSort: (v: string) => setBrowse(key, { sort: v }),
@@ -126,9 +127,32 @@ function PlayThumb({ art, name, round, onPlay, peer, what }: {
 
 // ---------------------------------------------------------------- albums, artists, genres
 
-export function AlbumItems({ items, display, vgm }: { items: Album[]; display: DisplayMode; vgm?: boolean }) {
+/** `byArtist`: the albums of one artist (its page), so no artist column but how often each was played here. */
+export function AlbumItems({ items, display, vgm, byArtist }: { items: Album[]; display: DisplayMode; vgm?: boolean; byArtist?: boolean }) {
   if (display !== "list")
     return <div className={`grid ${display === "grid" ? "compact" : ""}`}>{items.map((a) => <AlbumCard key={a.id} a={a} />)}</div>;
+  if (byArtist)
+    return (
+      <Rows cols="48px minmax(0, 2fr) 64px minmax(0, 1fr) 64px 80px 92px" colsSm="44px minmax(0, 1fr) 60px"
+            head={["", "Album", "Year", "Genre", "Songs", "Plays", "Length"]
+              .map((h, i) => <span key={i} className={i === 4 ? "l-num" : i >= 5 ? "l-num l-opt" : i >= 2 ? "l-opt" : ""}>{h}</span>)}>
+        {items.map((a) => (
+          <Link key={a.id} to={`/album/${a.id}`} className="lrow">
+            <PlayThumb art={a.art} name={a.title} onPlay={() => playAlbum(a.id)} peer={a.peer} what={{ kind: "album", id: a.id }} />
+            <div className="l-main">
+              <div className="l-title ellipsis">{a.title}{releaseLabel(a) && <span className="badge l-type">{releaseLabel(a)}</span>}</div>
+              <div className="l-sub ellipsis l-sm">{[a.year || null, a.plays ? `${fmtNumber(a.plays)} plays` : null].filter(Boolean).join(" · ")}</div>
+            </div>
+            <span className="l-col l-opt">{a.year || ""}</span>
+            <span className="l-col ellipsis l-opt">{a.genre}</span>
+            <span className="l-num">{fmtNumber(a.track_count)}</span>
+            <span className={`l-num l-opt ${a.plays ? "" : "faint"}`}>{fmtNumber(a.plays ?? 0)}</span>
+            <span className="l-num l-opt">{a.duration >= 60 ? fmtLong(a.duration) : a.duration > 0 ? "< 1 min" : ""}</span>
+            <AdminCog kind="album" id={a.id} title={a.title} peer={a.peer} />
+          </Link>
+        ))}
+      </Rows>
+    );
   return (
     <Rows cols="48px minmax(0, 2fr) minmax(0, 1.4fr) 64px minmax(0, 1fr) 64px 92px" colsSm="44px minmax(0, 1fr) 60px"
           head={["", vgm ? "Game" : "Album", vgm ? "Composer" : "Artist", "Year", vgm ? "Formats" : "Genre", vgm ? "Tunes" : "Songs", "Length"]

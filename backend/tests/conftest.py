@@ -9,6 +9,9 @@ def muzix_db():
     """A throwaway database so settings work."""
     d = tempfile.mkdtemp(prefix="muzix-test-")
     os.environ["MUZIX_DATA"] = d
+    # an app a test makes doesn't start the scheduler (its scan 20 s on removes artists the tests made without albums),
+    # chat, the watch folder or the traffic counter
+    os.environ["MUZIX_NO_SCHEDULER"] = "1"
     from muzix import db, env
     env.DATA_DIR = env.Path(d)
     env.DB_PATH = env.DATA_DIR / "muzix.db"
