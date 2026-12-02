@@ -259,6 +259,7 @@ def delete_item(kind: str, id_: int) -> dict:
             sources += sorted(left)
             sources += [lrc for p in sorted(left) if (lrc := lyrics.sidecar(p))]     # their lyrics go too
             item = _to_trash(root, kind, title, subtitle, sources)
+            _drop_emptied(root.path, sources)
             _forget_tracks(s, [t.id for t in tracks])
             if kind == "artist":
                 s.execute(delete(Like).where(Like.item_type == "artist", Like.item_id == id_))
@@ -413,6 +414,22 @@ def empty_trash(trash_id: int | None = None) -> int:
             s.delete(item)
             n += 1
     return n
+
+
+def _drop_emptied(root: str, moved: list[str]):
+    """The folders that moving these out of left empty (an artist's in Uncategorized, its albums given a genre),
+    up to the genre folders: those and the library's own folder stay. Putting anything back makes them again."""
+    for p in moved:
+        d = os.path.dirname(os.path.normpath(p))
+        while True:
+            rel = os.path.relpath(d, root)
+            if rel.startswith(os.pardir) or len(rel.split(os.sep)) < 2 or rel.split(os.sep)[0] == TRASH:
+                break
+            try:
+                os.rmdir(d)
+            except OSError:
+                break
+            d = os.path.dirname(d)
 
 
 def _remove_empty(folder: str):
@@ -833,7 +850,9 @@ def _summarize(s, album_ids: set[int]):
         alb.track_count = len(tracks)
         alb.duration = sum(t.duration for t in tracks)
         alb.year = max(t.year for t in tracks)
-        alb.genre = common("genre") or alb.genre
+        # the one most of its songs have; none when none has one (a genre given, undone), not the one it had
+        genres = Counter(t.genre for t in tracks if t.genre)
+        alb.genre = genres.most_common(1)[0][0] if genres else ""
         alb.artist_name = max({t.albumartist or t.artist for t in tracks},
                               key=lambda v: sum((t.albumartist or t.artist) == v for t in tracks))
         alb.artist_id = common("artist_id") or alb.artist_id     # a new album artist: the album goes to them
@@ -1064,6 +1083,8 @@ def edit_album(id_: int, fields: dict, tracks: list[dict], remember: bool = True
                 "filed in " + " / ".join(moved_to.split(os.sep)[-shown:]) if moved_to else "") if x)
             title = new["title"] + (f" (was {title_before})" if new["title"] != title_before else "")
             edit_id = _remember(s, "album", new_id or id_, title, summary, undo) if remember and files else None
+            if moved_to:
+                _drop_emptied(root.path, [folder])
         except Exception as err:
             _put_files_back(before, refiled)
             if isinstance(err, ManageError):
@@ -1332,6 +1353,7 @@ def merge_albums(ids: list[int], fields: dict) -> dict:
             summary = "Merged with " + _and([f"{a.title} ({len(m['rows'][a.id])} songs)" for a in albums[1:]]) \
                 + f"; {m['discs']} discs; filed in " + " / ".join(target.split(os.sep)[-shown:])
             edit_id = _remember(s, "album", first.id, new["album"], summary, undo)
+            _drop_emptied(root.path, [*m["vacated"], folder])
         except Exception as err:
             for back in reversed(steps):
                 try:
@@ -1607,6 +1629,8 @@ def _undo_files(s, u: dict):
             refile(folder, folder, moves)
     rows = [s.get(Track, e["id"]) for e in u["files"]]
     _set_paths(s, [(t, e["was"]) for e, t in zip(u["files"], rows)])
+    if u.get("folder") and rows and rows[0] is not None and (root := s.get(Root, rows[0].root_id)):
+        _drop_emptied(root.path, [u["folder"][1]])      # the folder it had been filed in
     alb = s.get(Album, u["album_id"]) if u.get("album_id") else None
     if alb is not None and u.get("art") and alb.art == u["art"][1]:
         alb.art = u["art"][0]

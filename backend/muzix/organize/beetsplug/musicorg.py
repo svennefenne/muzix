@@ -322,6 +322,18 @@ class GenreMapper:
         return res
 
 
+def untagged_dir(orig_dir, root):
+    """An untagged album's folder (in _Untagged): the whole path it had under the library root, so "CD 1" folders
+    stay apart; from outside the library (an upload), its own folder's name, after its album's for a disc's."""
+    rel = os.path.relpath(orig_dir, root)
+    if rel != os.pardir and not rel.startswith(os.pardir + os.sep):
+        return rel.replace(os.sep, " - ")
+    name = os.path.basename(orig_dir)
+    if name.lower().startswith(("cd", "disc", "disk")) and len(name) < 8:
+        name = f"{os.path.basename(os.path.dirname(orig_dir))} - {name}"
+    return name
+
+
 def split_genre_string(s):
     return [p for p in re.split(r"\s*[;,]\s*|\s+/\s+", s or "") if p.strip()]
 
@@ -1237,8 +1249,7 @@ class MusicOrgPlugin(BeetsPlugin):
                 return f"{d['artist']} - {yr}{d['title']}"
             if d["orig_dir"] == root:
                 return "Loose files"
-            # untagged: the whole original path, so "CD 1" folders stay apart
-            return os.path.relpath(d["orig_dir"], root).replace(os.sep, " - ")
+            return untagged_dir(d["orig_dir"], root)
 
         # a hi-res WavPack rip is its own edition next to a CD/FLAC/mp3 copy
         for d in info.values():

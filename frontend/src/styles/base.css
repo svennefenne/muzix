@@ -2267,3 +2267,45 @@ a.bk-title:hover { color: var(--primary); }
   .t-main + .t-plays { margin-left: 16px; }
   .t-plays + .t-dur { margin-left: 14px; }
 }
+
+/* ---------------------------------------------------------------- admin mode: albums selected, many at once (Selection.tsx) */
+.pick-box {
+  position: absolute; top: 16px; left: 16px; z-index: 4; width: 26px; height: 26px; padding: 0; display: none; place-items: center;
+  border-radius: 50%; border: 2px solid #fffe; background: #0007; color: var(--on-primary); cursor: pointer;
+  box-shadow: 0 1px 6px #0009;
+}
+.pick-box:hover { background: #000a; }
+.pick-box.on { background: var(--primary); border-color: var(--primary); }
+.card:hover > .pick-box, .lrow:hover > .pick-box, .disco-album-art:hover > .pick-box, .pick-box:focus-visible, .pick-box.on,
+:root[data-selecting] .pick-box { display: grid; }
+.lrow > .pick-box { top: 50%; left: 13px; transform: translateY(-50%); width: 22px; height: 22px; }
+.disco-album-art { position: relative; }
+.disco-album-art > .pick-box { top: 8px; left: 8px; }
+.card.picked { background: color-mix(in srgb, var(--primary) 16%, transparent); }
+.card.picked .art { outline: 3px solid var(--primary); outline-offset: 2px; }
+.lrow.picked, .lrow.picked:hover { background: color-mix(in srgb, var(--primary) 16%, transparent); }
+.disco-album.picked .disco-album-art .art { outline: 3px solid var(--primary); outline-offset: 3px; }
+/* selecting: a click selects, so the cover's buttons step aside */
+:root[data-selecting] .card > .play-fab, :root[data-selecting] .card > .admin-cog, :root[data-selecting] .lrow > .admin-cog,
+:root[data-selecting] .lrow .l-play { visibility: hidden; }
+.select-bar {
+  position: fixed; left: 50%; bottom: calc(var(--player-h) + var(--footer-h) + 14px); transform: translateX(-50%); z-index: 70;
+  display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 24px); padding: 8px 8px 8px 18px;
+  border-radius: 14px; border: 1px solid var(--border-strong); background: var(--surface); box-shadow: 0 16px 40px #000a;
+  animation: rise .2s ease;
+}
+.select-count { margin-right: 6px; font-weight: 700; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root[data-selecting] .toast { bottom: calc(var(--player-h) + var(--footer-h) + 84px); }
+.tag.gone { opacity: .55; text-decoration: line-through; }
+.tag .tag-count { margin-left: 6px; font: 600 9.5px/1 var(--font-mono); letter-spacing: .04em; color: var(--text-faint); }
+@keyframes lift { from { opacity: 0; transform: translateY(10px); } }
+@media (max-width: 860px) {
+  .select-bar {
+    left: 10px; right: 10px; bottom: calc(140px + env(safe-area-inset-bottom)); transform: none; max-width: none;
+    display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 6px; padding: 10px; animation-name: lift;
+  }
+  .select-count { grid-column: 1 / -1; margin: 0 0 2px; text-align: center; }
+  .select-bar .btn { justify-content: center; padding-left: 8px; padding-right: 8px; }
+  .select-bar:has(> .select-count:only-child) { display: block; }
+  :root[data-selecting] .toast { bottom: calc(250px + env(safe-area-inset-bottom)); }
+}

@@ -7,13 +7,13 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
-from sqlalchemy import and_, case, delete, func, or_, select, text, true
+from sqlalchemy import and_, case, delete, exists, func, or_, select, text, true
 from sqlalchemy.orm import Session
 
 from .. import art, credits, lyrics, mirror, plays, serial, tagging
 from ..db import get_db, get_db_with_copies
 from ..models import (Album, Artist, Book, Episode, EpisodeProgress, Feed, FilePlaylist, FilePlaylistItem, Like, PlayEvent,
-                      RecentSearch, Station, Subscription, Track, User)
+                      RecentSearch, Root, Station, Subscription, Track, User)
 from ..security import current_user, optional_user
 from .podcasts import episode_json, whats_new
 from .radio import saved_json
@@ -167,11 +167,23 @@ def genres(db: Session = Depends(get_db, scope="function"), user: User = Depends
     return out
 
 
+UNCATEGORIZED = "/Uncategorized/"
+
+
+def in_uncategorized():
+    """Albums filed in a music library's Uncategorized folder: no genre found for them when they came in."""
+    return exists().where(Root.kind == "music",
+                          func.substr(Album.folder, 1, func.length(Root.path) + len(UNCATEGORIZED))
+                          == Root.path + UNCATEGORIZED)
+
+
 def _albums_query(user: User, kind: str, genre: str | None, artist_id: int | None, system: str | None,
-                  liked_only: bool, what=Album):
+                  liked_only: bool, what=Album, uncategorized: bool = False):
     q = select(what)
     if kind != "all":
         q = q.where(Album.kind == kind)
+    if uncategorized:
+        q = q.where(in_uncategorized())
     if genre:
         q = q.where(Album.genre == genre)
     if artist_id:
@@ -186,9 +198,10 @@ def _albums_query(user: User, kind: str, genre: str | None, artist_id: int | Non
 @router.get("/albums")
 def albums(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user),
            kind: str = "music", genre: str | None = None, artist_id: int | None = None,
-           system: str | None = None, liked_only: bool = False, sort: str = "added",
+           system: str | None = None, liked_only: bool = False, sort: str = "added", uncategorized: bool = False,
            limit: int = Query(60, le=500), offset: int = 0):
-    q = _albums_query(user, kind, genre, artist_id, system, liked_only)
+    """`uncategorized`: only those filed in a music library's Uncategorized folder (for an admin to give a genre)."""
+    q = _albums_query(user, kind, genre, artist_id, system, liked_only, uncategorized=uncategorized)
     total = db.scalar(select(func.count()).select_from(q.subquery()))
     if sort == "played":
         played = plays_by(Track.album_id, user)
@@ -266,7 +279,7 @@ def initial(name: str) -> str:
 @router.get("/letters")
 def letters(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user), of: str = "albums",
             kind: str = "music", genre: str | None = None, artist_id: int | None = None, liked_only: bool = False,
-            sort: str = "name"):
+            sort: str = "name", uncategorized: bool = False):
     """Where the names under each first letter run in a list sorted by name (/api/albums or
     /api/artists with the same filters): [{letter, offset}] for each run, in the list's order, for
     jumping to a letter. "#" can run twice: most signs sort before A, a few ({, |, ~) after Z."""
@@ -275,7 +288,7 @@ def letters(db: Session = Depends(get_db, scope="function"), user: User = Depend
         names = db.scalars(q.with_only_columns(Artist.name).order_by(func.lower(Artist.name), Artist.id))
     else:
         column = Album.artist_name if sort == "artist" else Album.title
-        q = _albums_query(user, kind, genre, artist_id, None, liked_only, column)
+        q = _albums_query(user, kind, genre, artist_id, None, liked_only, column, uncategorized)
         names = db.scalars(q.order_by(*ALBUM_SORTS["artist" if sort == "artist" else "name"], Album.id))
     out = []
     for i, name in enumerate(names):

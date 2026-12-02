@@ -169,15 +169,16 @@ export interface MenuItem {
 
 interface MenuState {
   // `anchor`: what it was opened on (else what's at that point), so only a scroll that moves it closes the menu
-  open: { x: number; y: number; items: MenuItem[]; anchor: Element | null } | null;
-  show: (e: { clientX: number; clientY: number; target?: EventTarget | null }, items: MenuItem[]) => void;
+  // `up`: it ends just above this (a button at the bottom of the screen: the selected albums' bar)
+  open: { x: number; y: number; items: MenuItem[]; anchor: Element | null; up?: number } | null;
+  show: (e: { clientX: number; clientY: number; target?: EventTarget | null }, items: MenuItem[], up?: number) => void;
   hide: () => void;
 }
 
 export const useMenu = create<MenuState>((set) => ({
   open: null,
-  show: (e, items) => set({ open: { x: e.clientX, y: e.clientY, items,
-                                    anchor: e.target instanceof Element ? e.target : document.elementFromPoint(e.clientX, e.clientY) } }),
+  show: (e, items, up) => set({ open: { x: e.clientX, y: e.clientY, items, up,
+                                        anchor: e.target instanceof Element ? e.target : document.elementFromPoint(e.clientX, e.clientY) } }),
   hide: () => set({ open: null }),
 }));
 
@@ -210,7 +211,8 @@ export function MenuHost() {
   useEffect(() => {
     if (!open || !ref.current) return;
     const r = ref.current.getBoundingClientRect();
-    setPos({ x: Math.min(open.x, window.innerWidth - r.width - 8), y: Math.min(open.y, window.innerHeight - r.height - 8) });
+    setPos({ x: Math.min(open.x, window.innerWidth - r.width - 8),
+             y: open.up !== undefined ? Math.max(8, open.up - r.height - 6) : Math.min(open.y, window.innerHeight - r.height - 8) });
   }, [open]);
   if (!open) return null;
   return (

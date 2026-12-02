@@ -12,6 +12,7 @@ import { useUi } from "../store/ui";
 import type { Job } from "../types";
 import { EditDialog } from "./EditDialog";
 import { MergeAlbums } from "./MergeAlbums";
+import { SelectionBar } from "./Selection";
 import { TagEditor } from "./TagEditor";
 import { Modal, useMenu } from "./ui";
 
@@ -260,6 +261,7 @@ export function AdminHost() {
       {albumTags !== null && <TagEditor kind="album" id={albumTags} onClose={() => setAlbumTags(null)} />}
       {merge !== null && <MergeAlbums id={merge} onClose={() => setMerge(null)} />}
       {confirm && <ConfirmDelete t={confirm} onClose={() => setConfirm(null)} />}
+      <SelectionBar />
     </>
   );
 }

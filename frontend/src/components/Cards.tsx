@@ -7,6 +7,7 @@ import { engine } from "../player/engine";
 import { usePlayer } from "../store/player";
 import type { Album, Artist, Genre, Playlist } from "../types";
 import { AdminCog, type ItemKind } from "./AdminMode";
+import { PickBox, usePick } from "./Selection";
 import { releaseLabel } from "./Discography";
 import { Art } from "./ui";
 
@@ -25,9 +26,12 @@ export function useNow(kind: "album" | "artist", id: number, peer?: string | nul
 /** The album playing now keeps its button showing: pause while it plays, play on where it was once paused. */
 export function AlbumCard({ a }: { a: Album }) {
   const now = useNow("album", a.id, a.peer);
+  const pk = usePick(a.id, a.title, a.peer);
   return (
-    <Link to={`/album/${a.id}`} className={`card ${now ? "current" : ""}`} data-link={linkData("album", a.id, a.title, a.artist, a.art)}>
+    <Link to={`/album/${a.id}`} className={`card ${now ? "current" : ""} ${pk.picked ? "picked" : ""}`}
+          data-link={linkData("album", a.id, a.title, a.artist, a.art)} {...pk.props}>
       <Art src={a.art} name={a.title} peer={a.peer} />
+      <PickBox id={a.id} title={a.title} peer={a.peer} />
       <button className="play-fab" aria-label={now === "playing" ? `Pause ${a.title}` : `Play ${a.title}`}
               data-tip={now === "playing" ? "Pause" : now ? "Play on" : `Play ${a.title}`}
               onClick={(e) => { e.preventDefault(); e.stopPropagation(); if (now) engine.toggle(); else playAlbum(a.id); }}>

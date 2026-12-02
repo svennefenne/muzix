@@ -10,6 +10,7 @@ import { engine } from "../player/engine";
 import { useUi } from "../store/ui";
 import type { Album, Artist, DisplayMode, Genre } from "../types";
 import { AdminCog } from "./AdminMode";
+import { PickBox, usePick } from "./Selection";
 import { AlbumCard, ArtistCard, GenreCard, useNow } from "./Cards";
 import { releaseLabel } from "./Discography";
 import { Art } from "./ui";
@@ -137,7 +138,7 @@ export function AlbumItems({ items, display, vgm, byArtist }: { items: Album[]; 
             head={["", "Album", "Year", "Genre", "Songs", "Plays", "Length"]
               .map((h, i) => <span key={i} className={i === 4 ? "l-num" : i >= 5 ? "l-num l-opt" : i >= 2 ? "l-opt" : ""}>{h}</span>)}>
         {items.map((a) => (
-          <Link key={a.id} to={`/album/${a.id}`} className="lrow">
+          <AlbumRow key={a.id} a={a}>
             <PlayThumb art={a.art} name={a.title} onPlay={() => playAlbum(a.id)} peer={a.peer} what={{ kind: "album", id: a.id }} />
             <div className="l-main">
               <div className="l-title ellipsis">{a.title}{releaseLabel(a) && <span className="badge l-type">{releaseLabel(a)}</span>}</div>
@@ -149,7 +150,7 @@ export function AlbumItems({ items, display, vgm, byArtist }: { items: Album[]; 
             <span className={`l-num l-opt ${a.plays ? "" : "faint"}`}>{fmtNumber(a.plays ?? 0)}</span>
             <span className="l-num l-opt">{a.duration >= 60 ? fmtLong(a.duration) : a.duration > 0 ? "< 1 min" : ""}</span>
             <AdminCog kind="album" id={a.id} title={a.title} peer={a.peer} />
-          </Link>
+          </AlbumRow>
         ))}
       </Rows>
     );
@@ -158,7 +159,7 @@ export function AlbumItems({ items, display, vgm, byArtist }: { items: Album[]; 
           head={["", vgm ? "Game" : "Album", vgm ? "Composer" : "Artist", "Year", vgm ? "Formats" : "Genre", vgm ? "Tunes" : "Songs", "Length"]
             .map((h, i) => <span key={i} className={i >= 2 && i !== 5 ? "l-opt" : i === 5 ? "l-num" : ""}>{h}</span>)}>
       {items.map((a) => (
-        <Link key={a.id} to={`/album/${a.id}`} className="lrow">
+        <AlbumRow key={a.id} a={a}>
           <PlayThumb art={a.art} name={a.title} onPlay={() => playAlbum(a.id)} peer={a.peer} what={{ kind: "album", id: a.id }} />
           <div className="l-main">
             <div className="l-title ellipsis">{a.title}{releaseLabel(a) && <span className="badge l-type">{releaseLabel(a)}</span>}</div>
@@ -170,9 +171,20 @@ export function AlbumItems({ items, display, vgm, byArtist }: { items: Album[]; 
           <span className="l-num">{fmtNumber(a.track_count)}</span>
           <span className="l-num l-opt">{a.duration >= 60 ? fmtLong(a.duration) : a.duration > 0 ? "< 1 min" : ""}</span>
           <AdminCog kind="album" id={a.id} title={a.title} peer={a.peer} />
-        </Link>
+        </AlbumRow>
       ))}
     </Rows>
+  );
+}
+
+/** An album's row in a list: selected by the box on its cover in admin mode (Selection.tsx). */
+function AlbumRow({ a, children }: { a: Album; children: ReactNode }) {
+  const pk = usePick(a.id, a.title, a.peer);
+  return (
+    <Link to={`/album/${a.id}`} className={`lrow ${pk.picked ? "picked" : ""}`} {...pk.props}>
+      <PickBox id={a.id} title={a.title} peer={a.peer} />
+      {children}
+    </Link>
   );
 }
 

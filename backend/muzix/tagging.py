@@ -347,10 +347,10 @@ def spellings(s: Session, tag: str) -> list[str]:
     return sorted({want} | {k for k in rules.rules if (rules.resolve(k) or "").casefold() == want})
 
 
-def album_tags(s: Session, a) -> dict:
+def album_tags(s: Session, a, rules: Rules | None = None) -> dict:
     """An album's tags for its editor: its own, or else its artist's as its page shows them; each with
     whether it isn't its artist's (added for the album) and its category; its artist's it doesn't have."""
-    rules = Rules(s)
+    rules = rules or Rules(s)
     artist = [n for n, _ in ((a.artist.tags if a.artist else None) or [])[:SHOWN]]
     own = album_names(a, rules)
     now = artist if own is None else own
@@ -360,13 +360,13 @@ def album_tags(s: Session, a) -> dict:
             "given": [], "own": own is not None, "artist": a.artist.name if a.artist else a.artist_name}
 
 
-def set_album_tags(s: Session, a, wanted: list[str] | None) -> list[str]:
+def set_album_tags(s: Session, a, wanted: list[str] | None, rules: Rules | None = None) -> list[str]:
     """Gives an album these tags of its own (None: its artist's again). Returns those that won't show:
     removed everywhere."""
     if wanted is None:
         a.own_tags = None
         return []
-    rules = Rules(s)
+    rules = rules or Rules(s)
     keep: dict[str, str] = {}
     for t in wanted:
         t = " ".join(t.split())[:128]
@@ -374,3 +374,19 @@ def set_album_tags(s: Session, a, wanted: list[str] | None) -> list[str]:
             keep.setdefault(t.casefold(), t)
     a.own_tags = list(keep.values())
     return [t for t in a.own_tags if rules.resolve(t) is None]
+
+
+def edit_album_tags(s: Session, a, add=(), remove=(), rules: Rules | None = None) -> list[str] | None:
+    """Adds tags to an album or takes them off it, its others as they are; one showing its artist's tags gets
+    them as its own, so changed (as its editor saves them). None: nothing changed, so nothing was saved (it keeps
+    following its artist's); else those that won't show: removed everywhere."""
+    rules = rules or Rules(s)
+    now = [t["name"] for t in album_tags(s, a, rules)["tags"]]
+    gone = {x.casefold() for x in remove}
+    want: dict[str, str] = {}
+    for t in [n for n in now if n.casefold() not in gone] + [" ".join(x.split())[:128] for x in add]:
+        if t:
+            want.setdefault(t.casefold(), t)
+    if list(want) == [n.casefold() for n in now]:
+        return None
+    return set_album_tags(s, a, list(want.values()), rules)

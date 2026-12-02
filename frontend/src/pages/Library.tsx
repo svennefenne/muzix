@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
-  ChevronRight, Disc3, ExternalLink, Heart, LayoutList, ListEnd, ListPlus, ListStart, Mic2, MoreHorizontal, MoreVertical, Pause, Play, Plus,
+  ChevronRight, Disc3, ExternalLink, FolderSearch, Heart, LayoutList, ListEnd, ListPlus, ListStart, Mic2, MoreHorizontal, MoreVertical, Pause, Play, Plus,
   Shuffle, Tags, Trash2, UserRound,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -12,7 +12,8 @@ import {
   useBrowse, useStuck, type Choice,
 } from "../components/Browse";
 import { linkData, useChatOn } from "../chat/store";
-import { AdminCog } from "../components/AdminMode";
+import { AdminCog, useAdminMode } from "../components/AdminMode";
+import { PickBox, SelectButton, usePick } from "../components/Selection";
 import { DownloadButton, useDownloadItem } from "../components/DownloadButton";
 import { ShareButton, shareItems, type ShareTarget } from "../components/Share";
 import { likedCollection } from "../downloads";
@@ -357,6 +358,7 @@ export function LibraryArtistAlbums() {
                  actions={<>
                    <button className="btn" onClick={() => playRandom({ artist_id: Number(id), kind: "all" })}><Shuffle size={15} /> Shuffle</button>
                    <Link className="btn" to={`/artist/${id}`} data-tip="Top songs and more"><UserRound size={15} /> Artist page</Link>
+                   <SelectButton />
                  </>}>
       <Infinite q={q}>{(items) => <Discography albums={items}>{(xs) => <AlbumItems items={xs} display={b.display} />}</Discography>}</Infinite>
     </BrowseShell>
@@ -365,13 +367,31 @@ export function LibraryArtistAlbums() {
 
 export function LibraryAlbums() {
   const b = useBrowse("library.albums", ALBUM_SORTS, "added", "albums");
-  const l = useLetters("albums", { kind: "music" }, b, ["name", "artist"]);
-  const q = usePaged<Album>(["albums", "all"], "/api/albums", { kind: "music", sort: b.sort }, 60, l.at);
+  const admin = useAdminMode();
+  const [search, setSearch] = useSearchParams();
+  // admin mode: only those filed in Uncategorized (no genre was found for them), to be given one (Selection.tsx)
+  const unfiled = admin && search.get("filter") === "uncategorized";
+  const filter = unfiled ? { uncategorized: "true" } : {};
+  const l = useLetters("albums", { kind: "music", ...filter }, b, ["name", "artist"]);
+  const q = usePaged<Album>(["albums", "all"], "/api/albums", { kind: "music", sort: b.sort, ...filter }, 60, l.at);
   const total = q.data?.pages[0]?.total;
+  const toggle = () => setSearch((p) => {
+    const n = new URLSearchParams(p);
+    n.delete("at");
+    if (unfiled) n.delete("filter");
+    else n.set("filter", "uncategorized");
+    return n;
+  }, { replace: true });
   return (
-    <BrowseShell view="albums" title="Library" kicker={["Library", total !== undefined && `${fmtNumber(total)} albums`]} browse={l.browse}
-                 sorts={ALBUM_SORTS} letters={l.bar}
-                 actions={<button className="btn" onClick={() => playRandom({ kind: "music" })}><Shuffle size={15} /> Shuffle all</button>}>
+    <BrowseShell view="albums" title="Library" browse={l.browse} sorts={ALBUM_SORTS} letters={l.bar}
+                 kicker={["Library", total !== undefined && `${fmtNumber(total)} albums${unfiled ? " in Uncategorized" : ""}`]}
+                 actions={<>
+                   {admin && <button className={`btn ${unfiled ? "accent" : ""}`} aria-pressed={unfiled} onClick={toggle}
+                                     data-tip={unfiled ? "All albums again" : "Only the albums filed in Uncategorized: no genre was found for them"}>
+                     <FolderSearch size={15} /> Uncategorized</button>}
+                   <SelectButton />
+                   <button className="btn" onClick={() => playRandom({ kind: "music" })}><Shuffle size={15} /> Shuffle all</button>
+                 </>}>
       <Infinite q={q} onTop={l.onTop} jump={l.jump}>{(items) => <AlbumItems items={items} display={b.display} />}</Infinite>
     </BrowseShell>
   );
@@ -694,11 +714,13 @@ function AlbumBlock({ a }: { a: Album }) {
     { label: "Go to album", icon: <Disc3 size={16} />, onClick: () => nav(`/album/${a.id}`) },
   ];
   const tracks = q.data?.tracks;
+  const pk = usePick(a.id, a.title, a.peer);
   return (
-    <section className="disco-album" ref={ref} aria-label={a.title}>
-      <div className="disco-album-head">
+    <section className={`disco-album ${pk.picked ? "picked" : ""}`} ref={ref} aria-label={a.title}>
+      <div className="disco-album-head" {...pk.props}>
         <Link to={`/album/${a.id}`} className="disco-album-art" aria-label={`Open ${a.title}`}>
           <Art src={a.art} name={a.title} size={300} peer={a.peer} link={linkData("album", a.id, a.title, a.artist, a.art)} />
+          <PickBox id={a.id} title={a.title} peer={a.peer} />
         </Link>
         <div className="disco-album-info">
           <Link to={`/album/${a.id}`} className="disco-album-title">{a.title}</Link>
@@ -749,6 +771,7 @@ export function ArtistPage() {
   const a = q.data;
   const tools = (
     <>
+      <SelectButton />
       <SortMenu value={b.sort} options={DISCO_SORTS} onChange={b.setSort} />
       <Segmented label="View" value={view} options={DISCO_VIEWS} onChange={(v) => setBrowse(DISCO, { display: v })} iconsOnPhone />
     </>
@@ -799,6 +822,7 @@ export function GenrePage() {
       <Display l1={name} small />
       <div className="row-actions" style={{ marginBottom: 10 }}>
         <button className="btn accent" onClick={() => playRandom({ genre: name })}><Shuffle size={15} /> Shuffle {name}</button>
+        <SelectButton />
       </div>
       {artists.data && artists.data.items.length > 0 && (
         <Section title="Artists"><div className="scroller">{artists.data.items.map((a) => <ArtistCard key={a.id} a={a} />)}</div></Section>

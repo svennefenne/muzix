@@ -99,9 +99,11 @@ class Beet:
         genre is the folder's first part; mbid: the MusicBrainz release it was matched with, or ""; came: the
         folder it came in)."""
         out: dict[str, dict] = {}
-        for line in self("ls", "-f", "$albumartist\t$album\t$year\t$mb_albumid\t$mo_orig_path\t$path", query,
+        # each line starts with the song's id: an empty album artist first would be trimmed off with the output's
+        # start, and its song not counted
+        for line in self("ls", "-f", "$id\t$albumartist\t$album\t$year\t$mb_albumid\t$mo_orig_path\t$path", query,
                          quiet=True).splitlines():
-            r = line.split("\t", 5)
+            r = line.split("\t", 6)[1:]
             if len(r) != 6:
                 continue
             mbid, came = r.pop(3), os.path.dirname(r.pop(3))

@@ -32,6 +32,8 @@ def inferno(monkeypatch):
                  genre=tag)
     for other in ("Pop", "_Metal", "Duplicates", "Uncategorized", "Bandcamp"):
         os.makedirs(os.path.join(top, other))
+    song(os.path.join(top, "Uncategorized", "Brahms", "Brahms - Lullaby", "1. Brahms - Lullaby - Wiegenlied.wav"),
+         title="Wiegenlied", artist="Brahms", albumartist="Brahms", album="Lullaby", track_no=1)
     song(os.path.join(top, "Duplicates", "Entombed", "Entombed - 1997 - Wreckage", "1. Entombed - Wreckage - Lights Out (1997).wav"),
          title="Lights Out", artist="Entombed", albumartist="Entombed", album="Wreckage", track_no=1, year=1997, genre="Metal")
     with db.session() as s:
@@ -104,3 +106,18 @@ def test_without_the_genre_rules_every_folder_but_the_kept_ones_is_a_genre(tmp_p
         (tmp_path / f).mkdir()
     (tmp_path / "cover.jpg").write_bytes(b"")
     assert manage.genre_folders(str(tmp_path)) == ["Bandcamp", "Metal", "rock"]
+
+
+def test_out_of_uncategorized_and_back(inferno):
+    """An album filed in Uncategorized, none of its songs with a genre, given one (as many at once are, picked in
+    admin mode): its artist's folder there, left empty, goes (Uncategorized would fill up with them). Undone: the
+    folder is there again, the one it was filed in gone, and it has no genre again, as its songs."""
+    top, ids = inferno
+    before = tree(top)
+    r = manage.change_genre(ids["Uncategorized"], "Pop")
+    assert r["moved_to"] == os.path.join(top, "Pop", "Brahms", "Brahms - Lullaby")
+    assert os.listdir(os.path.join(top, "Uncategorized")) == []
+    manage.undo_edit(r["edit_id"])
+    assert tree(top) == before and os.listdir(os.path.join(top, "Pop")) == []
+    with db.session() as s:
+        assert s.get(Album, ids["Uncategorized"]).genre == ""

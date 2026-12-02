@@ -1,6 +1,8 @@
 """Admin → Tags: the artists' genre tags (tagging.py), each one removed, renamed or merged into
-another, put in a category, and one artist's tags edited; and an album's own (Edit tags on its cog)."""
+another, put in a category, and one artist's tags edited; and an album's own (Edit tags on its cog), or several
+albums' at once (picked in admin mode)."""
 
+from collections import Counter
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -44,6 +46,15 @@ class ArtistTags(BaseModel):
 
 class AlbumTags(BaseModel):
     tags: list[str] | None = Field(max_length=100)      # None: its artist's again
+
+
+class SomeAlbums(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=5000)
+
+
+class AlbumsEdit(SomeAlbums):
+    add: list[str] = Field([], max_length=100)
+    remove: list[str] = Field([], max_length=100)
 
 
 class ArtistEdit(BaseModel):
@@ -212,3 +223,40 @@ def set_album_tags(album_id: int, body: AlbumTags):
         hidden = tagging.set_album_tags(s, a, body.tags)
         s.flush()
         return {"id": a.id, "name": a.title, **tagging.album_tags(s, a), "removed_everywhere": hidden}
+
+
+def _albums(s, ids: list[int]) -> list[Album]:
+    """These albums of this server's, in the order given (another's are only read here)."""
+    ids = list(dict.fromkeys(ids))
+    found = {a.id: a for a in s.scalars(select(Album).where(Album.id.in_(ids), Album.peer_id.is_(None)))}
+    return [found[i] for i in ids if i in found]
+
+
+@router.post("/albums/tags/of")
+def albums_tags(body: SomeAlbums):
+    """Several albums' tags together (Edit tags on albums picked in admin mode): each tag with how many of them
+    show it, the most shown first."""
+    with db.session() as s:
+        rules, albums = tagging.Rules(s), _albums(s, body.ids)
+        count, first = Counter(), {}
+        for a in albums:
+            for t in tagging.album_tags(s, a, rules)["tags"]:
+                count[t["name"].casefold()] += 1
+                first.setdefault(t["name"].casefold(), t)
+        order = sorted(count, key=lambda k: (-count[k], k))
+        return {"albums": len(albums),
+                "tags": [{"name": first[k]["name"], "count": count[k], "category": first[k]["category"]} for k in order]}
+
+
+@router.post("/albums/tags/edit")
+def edit_albums_tags(body: AlbumsEdit):
+    """Adds tags to several albums or takes them off, each keeping its others (tagging.edit_album_tags): how many
+    changed, and the tags that won't show (removed everywhere)."""
+    with db.session() as s:
+        rules, changed, hidden = tagging.Rules(s), 0, set()
+        for a in _albums(s, body.ids):
+            gone = tagging.edit_album_tags(s, a, body.add, body.remove, rules)
+            if gone is not None:
+                changed += 1
+                hidden.update(gone)
+        return {"albums": changed, "removed_everywhere": sorted(hidden)}

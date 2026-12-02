@@ -120,6 +120,7 @@ def test_deleting_an_album_moves_its_folder_to_the_trash_and_back(library):
     top, album, album_id = library
     r = manage.delete_item("album", album_id)
     assert not os.path.exists(album)
+    assert not os.path.exists(os.path.dirname(album)) and os.path.isdir(os.path.join(top, "Metal"))   # its artist's, emptied
     with db.session() as s:
         item = s.get(TrashItem, r["trash_id"])
         assert item.moves == [[album, os.path.join(item.folder, os.path.relpath(album, top))]]
@@ -153,7 +154,8 @@ def test_editing_an_album_writes_the_tags_and_files_it_again(library):
     assert r["moved_to"] == new and r["written"] == 2 and r["album_id"] == album_id
     assert sorted(os.listdir(new)) == ["1. New Artist - Better Album - Opener (1992).wav",
                                        "2. New Artist - Better Album - Second (1992).wav", "cover.jpg"]
-    assert os.path.isdir(os.path.join(top, "Metal", "Old Artist"))       # empty folders stay, as in the library
+    assert not os.path.exists(os.path.join(top, "Metal", "Old Artist"))  # left empty: gone, its genre folder stays
+    assert os.path.isdir(os.path.join(top, "Metal"))
     t = tags.read(os.path.join(new, "1. New Artist - Better Album - Opener (1992).wav"))
     assert (t.title, t.artist, t.albumartist, t.album, t.year) == ("Opener", "New Artist", "New Artist", "Better Album", 1992)
     with db.session() as s:
@@ -174,7 +176,7 @@ def test_a_new_genre_files_the_album_in_that_genre_folder(library, monkeypatch):
     r = manage.edit_album(album_id, {"genre": "Hard Rock"}, [])
     new = os.path.join(top, "Rock", "Old Artist", "Old Artist - 1990 - Old Album")
     assert r["moved_to"] == new and sorted(os.listdir(new))[0] == "1. Old Artist - Old Album - First (1990).wav"
-    assert os.path.isdir(os.path.join(top, "Metal", "Old Artist"))       # empty folders stay
+    assert not os.path.exists(os.path.join(top, "Metal", "Old Artist"))  # left empty: gone
     assert manage.edit_list()[0]["summary"] == "Genre; filed in Rock / Old Artist / Old Artist - 1990 - Old Album"
     # the artist's genre follows at once (new imports file their albums by it), not at the next scan
     with db.session() as s:
@@ -513,3 +515,19 @@ def test_several_albums_go_to_the_trash_at_once(library):
         assert s.scalar(select(func.count()).select_from(TrashItem)) == 2
     manage.restore(got["deleted"][0]["trash_id"])            # each one comes back on its own
     assert os.path.exists(album)
+
+
+def test_only_the_folders_a_move_emptied_go_never_a_genre_folder(tmp_path):
+    root = tmp_path / "mp3"
+    for d in ("Uncategorized/Brahms/Brahms - Lullaby", "Uncategorized/Satie/Satie - Gymnopedies", "Uncategorized/Satie/Satie - Other",
+              "Rock/Loner/Loner - Alone", ".muzix-trash/20261202/Rock"):
+        (root / d).mkdir(parents=True)
+    for d in ("Uncategorized/Brahms/Brahms - Lullaby", "Uncategorized/Satie/Satie - Gymnopedies", "Rock/Loner/Loner - Alone"):
+        (root / d).rmdir()      # moved away
+    manage._drop_emptied(str(root), [str(root / "Uncategorized/Brahms/Brahms - Lullaby"),
+                                     str(root / "Uncategorized/Satie/Satie - Gymnopedies"),
+                                     str(root / "Rock/Loner/Loner - Alone"),
+                                     str(root / ".muzix-trash/20261202/Rock/x"), str(tmp_path / "elsewhere/a/b")])
+    assert sorted(str(p.relative_to(root)) for p in root.rglob("*")) == [
+        ".muzix-trash", ".muzix-trash/20261202", ".muzix-trash/20261202/Rock",
+        "Rock", "Uncategorized", "Uncategorized/Satie", "Uncategorized/Satie/Satie - Other"]

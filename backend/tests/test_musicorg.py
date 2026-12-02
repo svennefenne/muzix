@@ -110,3 +110,13 @@ def test_from_the_bandcamp_only_folder_bandcamps_tags_alone_say_the_genre(plugin
         assert plugin.main_genre(nothing, Rock())[:2] == ("", False)
     finally:
         config["musicorg"]["bandcamp_only"] = False
+
+
+def test_an_untagged_albums_folder_is_named_after_where_it_came_from():
+    """In _Untagged: the path it had in the library, so "CD 1" folders stay apart; an upload, from outside the
+    library, by its own folder (not "_. - .. - config - uploads - <batch> - ...", as Mendelssohn's was)."""
+    root = "/music/mp3"
+    assert musicorg.untagged_dir("/music/mp3/old stuff/Untitled/CD 1", root) == "old stuff - Untitled - CD 1"
+    assert musicorg.untagged_dir("/config/uploads/20261202-092917-691c/1999 - Mendelssohn__Violin_Concertos", root) \
+        == "1999 - Mendelssohn__Violin_Concertos"
+    assert musicorg.untagged_dir("/config/uploads/b/Requiem/CD 2", root) == "Requiem - CD 2"
