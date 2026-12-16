@@ -53,6 +53,10 @@ class AppPlayer {
   readonly available = typeof window !== "undefined" && !!window.MuzixApp;
   private hooks: AppHooks | null = null;
   private connected = false;
+  /** The app saying what the phone's volume is now (its buttons, another device): the slider follows, and nothing
+   * goes back. Sent back, a report that waited while the page was frozen set the phone to what it was then, after
+   * the buttons had changed it (it went back to the page's old volume once the app was opened again). */
+  private hearing = false;
   private state: AppState | null = null;
   private offset = 0;              // where the current song's stream started, when it was restarted at a time
   private handed = new Set<string>();
@@ -358,6 +362,7 @@ class AppPlayer {
   /** The phone's media volume (`level`, since 0.7.1: what the other devices' sliders show);
    * older apps set their player's own volume (`value`). */
   setVolume(volume: number, muted: boolean) {
+    if (this.hearing) return;
     this.send({ t: "volume", value: muted ? 0 : volume ** 1.6, muted, level: volume });
   }
 
@@ -392,7 +397,7 @@ class AppPlayer {
     else if (m.t === "state") this.onState(m as unknown as AppState);
     else if (m.t === "saved") this.hooks?.onSaved(m.key as string);
     else if (m.t === "slept") window.dispatchEvent(new Event("muzix:slept"));     // the app's sleep timer paused it
-    else if (m.t === "volume") usePlayer.getState().set({ volume: m.value as number, muted: !!m.muted });
+    else if (m.t === "volume") this.phoneVolume(m.value as number, !!m.muted);
     else if (m.t === "queue") this.onQueue(m.queue as string[], m.index as number);
     else if (m.t === "downloads") this.onDownloads(m.list as Downloaded[], !!m.offline);
     else if (m.t === "spectrum") this.onSpectrum(m.bands as string);
@@ -402,6 +407,16 @@ class AppPlayer {
       const msg = `Couldn't play ${(m.title as string) || "this"}`;
       useUi.getState().notify(msg, "error");
       report("media", `${msg} in the app: ${m.message as string}`);
+    }
+  }
+
+  /** The phone's volume as the app reports it, shown here; the store's listeners call setVolume as it changes. */
+  private phoneVolume(volume: number, muted: boolean) {
+    this.hearing = true;
+    try {
+      usePlayer.getState().set({ volume, muted });
+    } finally {
+      this.hearing = false;
     }
   }
 
