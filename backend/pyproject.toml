@@ -27,7 +27,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-organize = ["beets>=2.2", "pylast>=5.2", "requests>=2.31"]
+# beets below 2.15: 2.15.0 (2026-12-06) gave fetchart's IMAGE_EXTENSIONS as str with a dot, the musicorg plugin
+# failed to load and every upload with it (2026-12-16 to 20). Raise it only once tests/test_musicorg.py passes on it.
+organize = ["beets>=2.2,<2.15", "pylast>=5.2", "requests>=2.31"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "pytest-timeout>=2.3"]
 
 [project.scripts]
