@@ -341,13 +341,25 @@ class Engine {
 
   // ------------------------------------------------------------ queue control
 
+  /** The music comes here: a song started on this device plays on it, and the device this one followed stops (it
+   * hears another plays now). Choosing a device in the picker is how music goes to another. */
+  private takeHere() {
+    if (!connect.following) return;
+    connect.claim();
+    appPlayer.standby = false;
+  }
+
+  /** Paused on the device this one follows (or gone from it), with songs this library has: play here goes on here. */
+  private pausedThere() {
+    const s = usePlayer.getState();
+    return connect.following && !s.playing && !s.buffering && connect.sameLibrary();
+  }
+
   play(items: PlayItem[], start = 0) {
     if (!items.length) return;
-    // another device plays another library's music: what's chosen here plays here (its songs aren't there)
-    if (connect.following && !connect.sameLibrary()) {
-      connect.claim();
-      appPlayer.standby = false;
-    }
+    // what's chosen here plays here, whatever another device played or still plays (2026-12-20: an album started
+    // on the phone played on the computer, paused there a while before)
+    this.takeHere();
     // started together: what repeat goes round (order.ts), whatever is added to the queue after
     const from = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     items = items.map((it) => ({ ...it, from, soon: false }));
@@ -371,7 +383,12 @@ class Engine {
   }
 
   jump(index: number) {
+    const here = this.pausedThere();
     usePlayer.getState().set({ index });
+    if (here) {
+      this.takeHere();
+      return this.begin(true, usePlayer.getState().current()?.resume ?? 0);
+    }
     if (this.remote) return this.remote.jump(index);
     this.load(true);
   }
@@ -409,6 +426,11 @@ class Engine {
     const s = usePlayer.getState();
     const cur = s.current();
     if (!cur || this.woken) return;
+    // paused on the device followed: it plays on here, where it got to (while it plays there, this pauses it)
+    if (this.pausedThere()) {
+      this.takeHere();
+      return this.begin(true, cur.kind === "radio" ? undefined : s.position);
+    }
     if (this.remote) return this.remote.toggle();
     if (this.loadedKey !== cur.key) return this.load(true, s.position || undefined);
     this.ensureAudioGraph();
