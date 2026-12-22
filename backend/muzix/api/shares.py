@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from .. import db as database, serial, settings
+from .. import db as database, lyrics, serial, settings
 from ..db import get_db
 from ..lengths import display_duration
 from ..models import Album, Artist, Episode, Feed, Playlist, PlaylistItem, Share, Track, User
@@ -267,16 +267,30 @@ def _holds(db: Session, sh: Share, obj, t: Track) -> bool:
     return False
 
 
-@router.get("/s/{token}/track/{track_id}")
-def shared_song(token: str, track_id: int, request: Request, t: float = 0.0, db: Session = Depends(get_db, scope="function")):
-    """A song of a public link: as it is, converted when a browser can't play it, or rendered (chiptunes)."""
+def _song(db: Session, token: str, track_id: int, request: Request) -> Track:
+    """One of a link's own songs."""
     sh, obj = _open(db, token, request)
     tr = db.get(Track, track_id)
     if tr is None or tr.peer_id is not None or not _holds(db, sh, obj, tr):
         raise HTTPException(404, "No such song here")
+    return tr
+
+
+@router.get("/s/{token}/track/{track_id}")
+def shared_song(token: str, track_id: int, request: Request, t: float = 0.0, db: Session = Depends(get_db, scope="function")):
+    """A song of a public link: as it is, converted when a browser can't play it, or rendered (chiptunes)."""
+    tr = _song(db, token, track_id, request)
     song = (tr.path, tr.format, tr.codec, tr.sample_rate, tr.bit_depth, tr.subsong, tr.duration, dict(tr.extra or {}))
     db.close()                      # a render can take a while: not on a database connection
     return audio(*song, q="original", t=max(0.0, t))
+
+
+@router.get("/s/{token}/track/{track_id}/lyrics")
+def shared_lyrics(token: str, track_id: int, request: Request, db: Session = Depends(get_db, scope="function")):
+    """Its lyrics, as the app gets them (api/library.py)."""
+    out = lyrics.for_track(db, _song(db, token, track_id, request))
+    db.commit()
+    return out
 
 
 @router.get("/s/{token}/episode/{episode_id}")

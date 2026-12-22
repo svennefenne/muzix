@@ -7,6 +7,7 @@ import { useAppVersion } from "../appUpdate";
 import { useBackCloses } from "../backCloses";
 import { playTracks, queryClient, toggleQueuedLike, usePlaylistPicker } from "../actions";
 import { CastButton, CastNote } from "../components/CastButton";
+import { ALBUM_HINT, FlipCover, useFlip } from "../components/FlipCover";
 import { SleepButton } from "../components/SleepTimer";
 import { hasLyrics, LyricsCard, LyricsLines, LyricsSource, noLyrics, tinted, useLyrics } from "../components/Lyrics";
 import { useStationHistory } from "../components/StationHistory";
@@ -173,71 +174,45 @@ function PhoneTransport() {
   );
 }
 
-/** The big cover. With a song from an album playing, a tap turns it over to that album's
- * songs (tap one to play it); a tap anywhere outside turns it back. A swipe changes the song
- * (useSwipeSongs): a finger, the mouse dragging it, or two fingers on a touchpad. */
-function FlipCover({ cur }: { cur: PlayItem | null }) {
-  const [flipped, setFlipped] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const swiped = useSwipeSongs(box, !flipped && !!cur && cur.kind !== "book" && cur.kind !== "episode", undefined, true);
+/** The big cover. With a song from an album playing, a tap turns it over to that album's songs (tap one
+ * to play it); see components/FlipCover.tsx. A swipe changes the song (useSwipeSongs): a finger, the
+ * mouse dragging it, or two fingers on a touchpad. */
+function PlayingCover({ cur }: { cur: PlayItem | null }) {
   const albumId = cur?.albumId ?? null;
+  const flip = useFlip(albumId);        // another album playing shows its cover again
+  const swiped = useSwipeSongs(flip.cover, !flip.flipped && !!cur && cur.kind !== "book" && cur.kind !== "episode", undefined, true);
   const album = useQuery({
-    queryKey: ["album", albumId], enabled: flipped && !!albumId,
+    queryKey: ["album", albumId], enabled: flip.flipped && !!albumId,
     queryFn: () => api.get<AlbumDetail>(`/api/albums/${albumId}`),
   });
-  // another album playing shows its cover again
-  useEffect(() => {
-    setFlipped(false);
-  }, [albumId]);
-  useEffect(() => {
-    if (!flipped) return;
-    const away = (e: PointerEvent) => {
-      if (!box.current?.contains(e.target as Node)) setFlipped(false);
-    };
-    document.addEventListener("pointerdown", away, true);
-    return () => document.removeEventListener("pointerdown", away, true);
-  }, [flipped]);
   const a = album.data;
   return (
-    <div ref={box} className={`np-flip ${flipped ? "flipped" : ""}`}>
-      <div className="np-flip-inner">
-        <button className="np-face np-front" disabled={!albumId} tabIndex={flipped ? -1 : 0}
-                aria-label={albumId ? `Show the songs on ${cur?.album || "this album"}` : undefined} onClick={() => !swiped.current && setFlipped(true)}>
-          <Art src={cur?.art} name={cur?.album || cur?.title} size={1200} peer={cur?.peer} />
-        </button>
-        <div className="np-face np-back" aria-hidden={!flipped}>
-          <div className="np-back-head">
-            <b className="ellipsis">{a?.title || cur?.album}</b>
-            <span className="ellipsis">{[a?.artist, a?.year || null].filter(Boolean).join(" · ")}</span>
-          </div>
-          <ol className="np-back-list">
-            {(a?.tracks || []).map((t, i) => {
-              const on = cur?.key === `track:${t.id}`;
-              return (
-                <li key={t.id}>
-                  <button className={`np-back-row ${on ? "on" : ""} ${inAndroidApp ? "plain" : ""}`} tabIndex={flipped ? 0 : -1} aria-current={on || undefined}
-                          onClick={() => playTracks(a!.tracks, i)}>
-                    {inAndroidApp ? (
-                      // the Android app: each song's artist under its title, no number or length
-                      <>
-                        <span className="np-back-song"><span className="ellipsis">{t.title}</span><span className="ellipsis np-back-artist">{t.artist}</span></span>
-                        {on ? <span className="eq"><i /><i /><i /></span> : <span />}
-                      </>
-                    ) : (
-                      <>
-                        <span className="n">{on ? <span className="eq"><i /><i /><i /></span> : t.track_no || i + 1}</span>
-                        <span className="ellipsis">{t.title}</span>
-                        <span className="dur">{fmtTime(t.duration)}</span>
-                      </>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-        </div>
-      </div>
-    </div>
+    <FlipCover flip={flip} art={cur?.art} name={cur?.album || cur?.title} peer={cur?.peer} can={!!albumId} hint={ALBUM_HINT}
+               title={a?.title || cur?.album} sub={[a?.artist, a?.year || null].filter(Boolean).join(" · ")} tapped={() => !swiped.current}>
+      {(a?.tracks || []).map((t, i) => {
+        const on = cur?.key === `track:${t.id}`;
+        return (
+          <li key={t.id}>
+            <button className={`np-back-row ${on ? "on" : ""} ${inAndroidApp ? "plain" : ""}`} aria-current={on || undefined}
+                    onClick={() => playTracks(a!.tracks, i)}>
+              {inAndroidApp ? (
+                // the Android app: each song's artist under its title, no number or length
+                <>
+                  <span className="np-back-song"><span className="ellipsis">{t.title}</span><span className="ellipsis np-back-artist">{t.artist}</span></span>
+                  {on ? <span className="eq"><i /><i /><i /></span> : <span />}
+                </>
+              ) : (
+                <>
+                  <span className="n">{on ? <span className="eq"><i /><i /><i /></span> : t.track_no || i + 1}</span>
+                  <span className="ellipsis">{t.title}</span>
+                  <span className="dur">{fmtTime(t.duration)}</span>
+                </>
+              )}
+            </button>
+          </li>
+        );
+      })}
+    </FlipCover>
   );
 }
 
@@ -314,7 +289,7 @@ export function NowPlaying() {
         <button className="iconbtn" aria-label="Close the full-screen player" data-tip-key="Esc" onClick={() => setNowPlayingOpen(false)}><ChevronDown size={18} /></button>
       </div>
       <div className="nowplaying-body">
-        <FlipCover cur={cur} />
+        <PlayingCover cur={cur} />
         <div style={{ minWidth: 0 }}>
           {cur ? (
             <>

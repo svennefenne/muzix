@@ -108,6 +108,16 @@ function legible(hex: string, to: string, on: string[], ratio = 4.5) {
   return to;
 }
 
+/** The back of the big cover (components/FlipCover.tsx): how much of the cover shows behind the songs, as much
+ * as leaves them readable whatever the cover (white behind light words, black behind dark ones), and the
+ * accent for the one playing, readable there too. */
+function sleeve(c: Colors, ink: string) {
+  const over = (o: number) => [mix(c.surface, "#ffffff", o), mix(c.surface, "#000000", o)];
+  let o = 0.2;
+  while (o > 0.1 && over(o).some((b) => contrast(c.text, b) < 4.5)) o -= 0.01;
+  return { "--sleeve": o.toFixed(2), "--sleeve-on": legible(c.primary, ink, over(o)) };
+}
+
 /** CSS custom properties for a set of colours. */
 export function cssVars(raw: Colors): Record<string, string> {
   const ink = onColor(raw.bg) === "#ffffff" ? "#ffffff" : "#000000";
@@ -140,6 +150,8 @@ export function cssVars(raw: Colors): Record<string, string> {
     "--border-strong": mix(c.border, c.bg, 0.25),
     "--frame": mix(c.border, c.bg, dark ? 0.45 : 0.3),
     "--glow": c.primary + "55",
+    ...sleeve(c, ink),
+    "--sleeve-shade": dark ? "#000c" : "#0004",   // the big cover's shadow: words lie on it
     "--new": legible("#3d91f4", ink, [c.bg, c.surface], 3),   // Spotify's blue dot, kept visible on blue skins
     "--stripe-1": c.stripes?.[0] ?? c.text,
     "--stripe-2": c.stripes?.[1] ?? c.warning,

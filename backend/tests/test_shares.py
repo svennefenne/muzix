@@ -95,6 +95,11 @@ def test_a_public_link_plays_what_it_shows_and_nothing_else(tmp_path, monkeypatc
         assert [t["title"] for t in page["tracks"]] == ["Song 1", "Song 2"] and page["by"] == "share-tester"
         assert anyone.get(f"/api/s/{tok}/track/{ids.t1}").status_code == 200
         assert anyone.get(f"/api/s/{tok}/track/{ids.far}").status_code == 404     # not in it
+        # its songs' lyrics too, and only theirs
+        (tmp_path / "song1.lrc").write_text("[00:01.00]Shared words")
+        words = anyone.get(f"/api/s/{tok}/track/{ids.t1}/lyrics").json()
+        assert words["synced"] and words["lines"] == [{"t": 1.0, "text": "Shared words"}]
+        assert anyone.get(f"/api/s/{tok}/track/{ids.far}/lyrics").status_code == 404
         assert c.get("/api/shares").json()[0]["opened"] == 1
 
         # a friend's album (the Library Network) can't be; nor someone else's private playlist
@@ -121,6 +126,7 @@ def test_a_public_link_plays_what_it_shows_and_nothing_else(tmp_path, monkeypatc
                       .values(expires_at=datetime.now(timezone.utc) - timedelta(minutes=1)))
         assert anyone.get(f"/api/s/{tok}").status_code == 404
         assert anyone.get(f"/api/s/{tok}/track/{ids.t1}").status_code == 404
+        assert anyone.get(f"/api/s/{tok}/track/{ids.t1}/lyrics").status_code == 404
         assert next(x for x in c.get("/api/shares").json() if x["token"] == tok)["run_out"] is True
 
         # sharing turned off for the account: its links stop, and it can't make new ones

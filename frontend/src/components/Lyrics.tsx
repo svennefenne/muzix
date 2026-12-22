@@ -78,11 +78,14 @@ function lineAt(lines: LyricLine[], pos: number) {
 const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** The words. Synced ones follow the song and scroll along, unless the listener scrolls them:
- * then they're left alone for a few seconds. `seek`: a click on a line plays from there. */
-export function LyricsLines({ lyrics, seek = true, className = "" }: { lyrics: Lyrics; seek?: boolean; className?: string }) {
+ * then they're left alone for a few seconds. `seek`: a click on a line plays from there.
+ * `at` and `goTo`: a player of its own (a public link's page) instead of the app's. */
+export function LyricsLines({ lyrics, seek = true, className = "", at, goTo = (t) => engine.seek(t) }: {
+  lyrics: Lyrics; seek?: boolean; className?: string; at?: number; goTo?: (t: number) => void;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const held = useRef(0);
-  const now = usePlayer((s) => (lyrics.synced ? lineAt(lyrics.lines, s.position) : -1));
+  const now = usePlayer((s) => (lyrics.synced ? lineAt(lyrics.lines, at ?? s.position) : -1));
   useEffect(() => {
     if (box.current) box.current.scrollTop = 0;
   }, [lyrics]);
@@ -103,7 +106,7 @@ export function LyricsLines({ lyrics, seek = true, className = "" }: { lyrics: L
         // a pause in the singing shows as a note while it lasts
         const words: ReactNode = line.text || (state === "now" ? <Music2 size="0.9em" aria-label="Instrumental break" /> : " ");
         return lyrics.synced && seek ? (
-          <button key={i} className={`lyr ${state}`} aria-current={i === now || undefined} onClick={() => engine.seek(line.t ?? 0)}>
+          <button key={i} className={`lyr ${state}`} aria-current={i === now || undefined} onClick={() => goTo(line.t ?? 0)}>
             {words}
           </button>
         ) : <p key={i} className={`lyr ${state}`} aria-current={i === now || undefined}>{words}</p>;
