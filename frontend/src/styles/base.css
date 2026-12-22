@@ -30,8 +30,9 @@ body {
   color: var(--text);
   font: 400 15px/1.45 var(--font-ui);
   -webkit-font-smoothing: antialiased;
-  overflow: hidden;
+  overflow: hidden;   /* in the app the frame scrolls (.frame-scroll), not the window */
 }
+body:has(.auth, .share-page) { overflow-y: auto; }   /* the pages without that frame: a public link, sign in, setup */
 body::before {   /* nebula glow behind everything (Deck Force style) */
   content: ""; position: fixed; inset: 0; z-index: -2; pointer-events: none;
   background:
