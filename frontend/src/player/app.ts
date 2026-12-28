@@ -8,10 +8,10 @@ import { sized } from "../api";
 import { create } from "zustand";
 import { type Collection, type Downloaded, useDownloads } from "../downloads";
 import { report } from "../components/ErrorBoundary";
-import { usePlayer, type PlayItem } from "../store/player";
+import { usePlayer, type PlayItem, type Repeat } from "../store/player";
 import { useUi } from "../store/ui";
 import { type CastHooks, type CastState, type Slim, castLink, castMime, castUrl, shuffleUpcoming, slim, unshuffle } from "./cast";
-import { handover, nextOf } from "./order";
+import { handover, nextOf, prevOf, repeatNow } from "./order";
 
 interface Bridge {
   postMessage(data: string): void;
@@ -97,7 +97,7 @@ class AppPlayer {
     usePlayer.subscribe((s, prev) => {
       if (!this.connected) return;
       if (s.repeat !== prev.repeat) {
-        this.send({ t: "repeat", mode: s.repeat });
+        this.repeat();
         this.syncUpcoming();      // repeat on: one round of what goes round; off: the queue as it lies
       }
       if (s.speed !== prev.speed) this.speed();
@@ -288,6 +288,7 @@ class AppPlayer {
     this.asked = items[0].key;
     this.handed = new Set(items.map((it) => it.key));
     const token = await this.token();
+    this.repeat();          // artist repeat is off for what has no artist here (a podcast)
     this.send({
       t: "load", index: 0, position: direct ? into : 0, play: autoplay,
       items: items.map((it, i) => this.item(it, token, i === 0 ? this.offset : 0)),
@@ -329,7 +330,8 @@ class AppPlayer {
     const it = usePlayer.getState().queue[index];
     const at = it?.resume ?? 0;
     // with repeat on, the app has the rounds from the song that played: from this one it gets them anew
-    if (it && this.handed.has(it.key) && at <= 0.5 && usePlayer.getState().repeat !== "all") {
+    const rounds = ["all", "artist"].includes(repeatNow(usePlayer.getState()));
+    if (it && this.handed.has(it.key) && at <= 0.5 && !rounds) {
       this.asked = it.key;
       this.send({ t: "jump", key: it.key });
     } else this.loadQueue(index, at);
@@ -345,8 +347,9 @@ class AppPlayer {
 
   prev(always = false) {
     const s = usePlayer.getState();
-    if ((s.position > 4 && !always) || s.index < 1) return this.seek(0);
-    this.jump(s.index - 1);
+    const before = prevOf(s.queue, s.index, s.repeat);
+    if ((s.position > 4 && !always) || before === null) return this.seek(0);
+    this.jump(before);
   }
 
   seek(t: number) {
@@ -376,6 +379,13 @@ class AppPlayer {
     this.send({ t: "meta", title, artist });
   }
 
+  /** Repeat, as the app's own player knows it: it goes round the list it has, which is the rounds of the artist's
+   * songs with artist repeat (`artist`: what the phone tells the other devices while the page sleeps, ConnectLink.kt). */
+  private repeat() {
+    const mode = repeatNow(usePlayer.getState());
+    this.send({ t: "repeat", mode: mode === "artist" ? "all" : mode, artist: usePlayer.getState().repeat === "artist" });
+  }
+
   private speed() {
     const s = usePlayer.getState();
     const spoken = s.current()?.kind === "book" || s.current()?.kind === "episode";
@@ -399,6 +409,7 @@ class AppPlayer {
     else if (m.t === "slept") window.dispatchEvent(new Event("muzix:slept"));     // the app's sleep timer paused it
     else if (m.t === "volume") this.phoneVolume(m.value as number, !!m.muted);
     else if (m.t === "queue") this.onQueue(m.queue as string[], m.index as number);
+    else if (m.t === "repeat") usePlayer.getState().set({ repeat: m.mode as Repeat });     // set from another device meanwhile
     else if (m.t === "downloads") this.onDownloads(m.list as Downloaded[], !!m.offline);
     else if (m.t === "spectrum") this.onSpectrum(m.bands as string);
     else if (m.t === "cast") usePlayer.getState().set({ castState: m.state as CastState, castDevice: (m.device as string) || "" });
@@ -448,7 +459,7 @@ class AppPlayer {
     this.prefs();
     this.hooks?.onStart();
     const s = usePlayer.getState();
-    this.send({ t: "repeat", mode: s.repeat });
+    this.repeat();
     const queue = carried(m.queue);
     if (queue.length && !s.queue.length) {
       s.set({ queue, index: Math.max(0, m.index), ordered: null });

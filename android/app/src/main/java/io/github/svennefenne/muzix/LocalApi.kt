@@ -53,6 +53,7 @@ class LocalApi(private val context: Context, private val lib: LocalLibrary) {
             method == "GET" && p.size == 2 && p[0] == "albums" && id != null -> album(id)
             method == "GET" && path == "/api/artists" -> ok(artists(q))
             method == "GET" && p.size == 2 && p[0] == "artists" && id != null -> artist(id)
+            method == "GET" && p.size == 3 && p[0] == "artists" && p[2] == "songs" && id != null -> ok(songsBy(id))
             method == "GET" && path == "/api/letters" -> ok(letters(q))
             method == "GET" && path == "/api/tracks" -> ok(tracksByIds(q["ids"].orEmpty()))
             method == "GET" && path == "/api/random" -> ok(random(q))
@@ -249,6 +250,10 @@ class LocalApi(private val context: Context, private val lib: LocalLibrary) {
             "WHERE t.artist_id = ? ORDER BY coalesce(p.n, 0) DESC, random() LIMIT 10", arrayOf(id.toString()))
         return ok(a.put("album_count", list.length()).put("tag_groups", JSONArray()).put("albums", list).put("top_tracks", JSONArray(top)))
     }
+
+    /** Everything by an artist, album by album from the oldest: what artist repeat plays. */
+    private fun songsBy(id: Long) = JSONArray(tracks("SELECT t.* FROM tracks t LEFT JOIN albums a ON a.id = t.album_id WHERE t.artist_id = ? " +
+        "ORDER BY a.year, a.title COLLATE NOCASE, t.album_id, t.disc_no, t.track_no, t.title COLLATE NOCASE LIMIT 2000", arrayOf(id.toString())))
 
     private fun letters(q: Map<String, String>): JSONArray {
         val out = JSONArray()

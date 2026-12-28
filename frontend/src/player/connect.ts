@@ -10,7 +10,10 @@
 import { create } from "zustand";
 import { type PlayItem, type Repeat, usePlayer } from "../store/player";
 import { appPlayer, useShell } from "./app";
+import { artistSongs } from "./artist";
+import { withArtist } from "./lined";
 import { mayPlace, place } from "./last";
+import { order } from "./order";
 
 export interface Device { id: string; name: string; kind: "browser" | "app"; library?: "server" | "local" }
 
@@ -57,6 +60,7 @@ export interface ConnectHooks {
 }
 
 const SPOT = "muzix.device";
+const ROUND = 100;       // songs a sleeping phone is handed at a time (as many as its page hands it: app.ts)
 
 /** This tab (a browser's tabs are devices of their own), or the app: kept through reloads. The app says
  * its own (Android 0.10.17, Muzix Desktop 0.4.16 on): a phone's page has a storage for each address of the
@@ -137,7 +141,10 @@ class Connect {
       if (this.applying) return;
       if (this.following) {
         // the controls here that aren't the engine's: repeat and shuffle
-        if (s.repeat !== prev.repeat) this.command({ cmd: "repeat", mode: s.repeat });
+        if (s.repeat !== prev.repeat) {
+          this.command({ cmd: "repeat", mode: s.repeat });
+          if (s.repeat === "artist") this.artistRound();
+        }
         if (s.shuffle !== prev.shuffle) this.command({ cmd: "shuffle", on: s.shuffle });
         return;
       }
@@ -430,6 +437,18 @@ class Connect {
 
   private command(c: Command) {
     this.send({ t: "command", ...c });
+  }
+
+  /** Artist repeat on, there: a page that plays lines the artist's songs up itself, but a phone whose page sleeps
+   * (ConnectLink.kt) is handed them, from the song that plays, in the order they go round. */
+  private async artistRound() {
+    const cur = usePlayer.getState().current();
+    if (cur?.kind !== "track" || !cur.artistId || !this.sameLibrary()) return;
+    const songs = await artistSongs(cur);
+    const s = usePlayer.getState();
+    if (!songs || !this.following || s.repeat !== "artist" || s.current()?.artistId !== cur.artistId) return;
+    const queue = s.queue.some((it) => it.round) ? s.queue : withArtist(s.queue, s.index, songs);
+    this.command({ cmd: "repeat", mode: "artist", round: order(queue, s.index, "artist").slice(0, ROUND).map((i) => queue[i]) });
   }
 
   loadQueue(start: number, at = 0, autoplay = true) {

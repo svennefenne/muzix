@@ -91,6 +91,21 @@ export function Skip15({ forward, size = 24 }: { forward?: boolean; size?: numbe
   );
 }
 
+/** Artist repeat: lucide's Repeat with a person in it, as its Repeat1 has a 1. */
+export function RepeatArtist({ size = 24 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
+         strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m17 2 4 4-4 4" />
+      <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+      <path d="m7 22-4-4 4-4" />
+      <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+      <circle cx="12" cy="10.2" r="1.7" fill="currentColor" stroke="none" />
+      <path d="M8.9 15.3a3.1 2.7 0 0 1 6.2 0z" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function Stripes() {
   return <div className="stripes">{Array.from({ length: 6 }, (_, i) => <span key={i} />)}</div>;
 }

@@ -9,11 +9,12 @@ import { fromEpisode, fromTrack, usePlayer, type PlayItem } from "../store/playe
 import { useUi } from "../store/ui";
 import type { Episode, Track, User } from "../types";
 import { type AppLast, appPlayer, useShell } from "./app";
-import { caster, type CastHooks } from "./cast";
+import { artistSongs } from "./artist";
+import { caster, type CastHooks, shuffleUpcoming, unshuffle } from "./cast";
 import { type Command, connect } from "./connect";
 import { mayPlace, place, placedAt } from "./last";
-import { withoutLined } from "./lined";
-import { nextOf, order } from "./order";
+import { withArtist, withoutArtist, withoutLined } from "./lined";
+import { nextOf, order, prevOf, repeatNow } from "./order";
 import { onMobileData, onNetworkChange, stash } from "./stash";
 
 /** What plays the queue instead of the page's own audio element: a Cast speaker, the Android app's
@@ -74,6 +75,7 @@ class Engine {
   private spareAt = 0;
   private spareRefused = false;  // the browser wouldn't start the spare by itself (iOS): one element it is
   private drawn = -1;            // shuffle's pick for the song after this one, drawn early so it can load
+  private aired = new Set<string>();   // shuffled with repeat on: what has played this time round
   ctx: AudioContext | null = null;
   analyser: AnalyserNode | null = null;
   private offset = 0;            // where a progressive stream started (seconds)
@@ -99,6 +101,7 @@ class Engine {
   private lastTick = 0;
   private filling: Promise<boolean> | null = null;   // autoplay looking for more
   private askedNext = "";                              // the episode whose next one was asked for
+  private askedArtist = "";                            // the song whose artist's others are asked for, or didn't come (artist repeat)
   private reloaded = "";                               // the item a reload carries on with
   private held = "";                                   // the item the browser held back after a reload, till a click
   private woken = false;                               // a click just started it
@@ -178,6 +181,7 @@ class Engine {
       if (s.speed !== prev.speed) this.el.playbackRate = s.speed;
       // repeat turned on: what was started goes round, not the songs autoplay had found to follow it
       if (prev.repeat === "off" && s.repeat !== "off" && this.remote !== connect) this.dropAutoplay();
+      if (prev.repeat === "artist" && s.repeat !== "artist" && this.remote !== connect) this.dropArtist();
       // a song asked to play next plays once: on later rounds of repeat it waits with the other added ones
       if (s.index !== prev.index && s.current()?.soon) {
         s.set({ queue: s.queue.map((it, i) => (i === s.index ? { ...it, soon: false } : it)) });
@@ -185,6 +189,9 @@ class Engine {
       if (s.index !== prev.index || s.queue !== prev.queue || s.repeat !== prev.repeat || s.shuffle !== prev.shuffle) {
         this.upNext();
         this.stashAhead();
+      }
+      if (s.index !== prev.index || s.queue !== prev.queue || s.repeat !== prev.repeat || s.playing !== prev.playing) {
+        if (this.artistDue()) this.fillArtist();
       }
     });
     useUi.subscribe((u, prev) => {
@@ -362,7 +369,8 @@ class Engine {
     this.takeHere();
     // started together: what repeat goes round (order.ts), whatever is added to the queue after
     const from = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    items = items.map((it) => ({ ...it, from, soon: false }));
+    items = items.map((it) => ({ ...it, from, soon: false, round: undefined }));
+    this.aired.clear();
     usePlayer.getState().set({ queue: items, index: start, ordered: null });
     if (this.remote) return this.remote.loadQueue(start, items[start]?.resume ?? 0);
     this.load(true);
@@ -376,7 +384,7 @@ class Engine {
     }
     const q = [...s.queue];
     // added, not started: repeat leaves them for after (order.ts); "Play next" plays next all the same, once
-    q.splice(next ? s.index + 1 : q.length, 0, ...items.map((it) => ({ ...it, from: undefined, soon: next })));
+    q.splice(next ? s.index + 1 : q.length, 0, ...items.map((it) => ({ ...it, from: undefined, soon: next, round: undefined })));
     s.set({ queue: q });
     useUi.getState().notify(next ? `Playing next: ${items[0].title}` : `Added ${items.length > 1 ? items.length + " songs" : items[0].title} to the queue`);
     if (this.remote) this.remote.syncUpcoming();
@@ -384,11 +392,17 @@ class Engine {
 
   jump(index: number) {
     const here = this.pausedThere();
-    usePlayer.getState().set({ index });
-    if (here) {
-      this.takeHere();
-      return this.begin(true, usePlayer.getState().current()?.resume ?? 0);
-    }
+    if (here) this.takeHere();
+    // artist repeat goes on to the artist of a song chosen: theirs are lined up in the other's place (fillArtist)
+    const s = usePlayer.getState();
+    if (s.repeat === "artist" && this.remote !== connect && s.queue[index] && !s.queue[index].round) {
+      const without = withoutArtist(s.queue, index);
+      index = without.index;
+      this.askedArtist = "";
+      this.drawn = -1;
+      s.set(without);
+    } else s.set({ index });
+    if (here) return this.begin(true, usePlayer.getState().current()?.resume ?? 0);
     if (this.remote) return this.remote.jump(index);
     this.load(true);
   }
@@ -443,18 +457,14 @@ class Engine {
     if (!s.queue.length) return;
     if (this.remote) return this.remote.next();
     if (auto && s.repeat === "one") return this.again();
-    let idx = s.shuffle && s.queue.length > 1 ? this.ahead(1)[0] ?? s.queue.length
-      : s.repeat === "all" ? nextOf(s.queue, s.index, "all") ?? 0 : s.index + 1;
-    if (idx >= s.queue.length) {
-      if (s.repeat === "all") idx = 0;
-      else {
-        // the queue ran out: autoplay may still be finding what comes next. Clicked with nothing
-        // after it, next does nothing (and an episode isn't marked as heard).
-        const more = this.upNext();
-        if (more) more.then((found) => (found ? this.next(auto) : auto && this.finish()));
-        else if (auto) this.finish();
-        return;
-      }
+    const idx = (s.shuffle && s.queue.length > 1 ? this.ahead(1)[0] : undefined) ?? nextOf(s.queue, s.index, s.repeat);
+    if (idx === null) {
+      // the queue ran out: autoplay may still be finding what comes next. Clicked with nothing
+      // after it, next does nothing (and an episode isn't marked as heard).
+      const more = this.upNext();
+      if (more) more.then((found) => (found ? this.next(auto) : auto && this.finish()));
+      else if (auto) this.finish();
+      return;
     }
     s.set({ index: idx });
     this.load(true);
@@ -480,8 +490,9 @@ class Engine {
   prev(always = false) {
     if (this.remote) return this.remote.prev(always);
     const s = usePlayer.getState();
-    if ((s.position > 4 && !always) || s.index <= 0) return this.seek(0);
-    s.set({ index: s.index - 1 });
+    const before = prevOf(s.queue, s.index, s.repeat);
+    if ((s.position > 4 && !always) || before === null) return this.seek(0);
+    s.set({ index: before });
     this.load(true);
   }
 
@@ -502,7 +513,7 @@ class Engine {
    * queue repeats, nor after audiobooks, podcasts or radio. Shuffling here never runs out. */
   private autoplayDue() {
     const s = usePlayer.getState();
-    return this.remote !== connect && useUi.getState().autoplay && s.repeat === "off" && !(s.shuffle && !this.remote)
+    return this.remote !== connect && useUi.getState().autoplay && repeatNow(s) === "off" && !(s.shuffle && !this.remote)
       && s.current()?.kind === "track" && s.index >= s.queue.length - 2;
   }
 
@@ -538,6 +549,50 @@ class Engine {
     if (this.remote) this.remote.syncUpcoming();
   }
 
+  /** Artist repeat: the artist's songs aren't lined up yet (turned on now, or other music started with it on). What
+   * played last, only shown so far, stays as it was until it plays (player/last.ts). */
+  private artistDue() {
+    const s = usePlayer.getState();
+    const cur = s.current();
+    return s.repeat === "artist" && this.remote !== connect && cur?.kind === "track" && !!cur.artistId && placedAt() === null
+      && !s.queue.some((it) => it.round) && this.askedArtist !== cur.key;
+  }
+
+  /** Everything by the artist playing joins the queue, after what plays next of theirs (lined.ts withArtist); order.ts
+   * goes round it. Without an answer the artist's songs in the queue go round, and it's asked again at the next one. */
+  private async fillArtist() {
+    const cur = usePlayer.getState().current()!;
+    const first = !this.askedArtist;
+    this.askedArtist = cur.key;
+    const songs = await artistSongs(cur);
+    const s = usePlayer.getState();
+    if (!songs?.length) {
+      if (first && s.repeat === "artist") useUi.getState().notify("Couldn't get the artist's other songs: those in the queue repeat for now", "error");
+      return;
+    }
+    this.askedArtist = "";
+    // not wanted any more: turned off, other music started, or lined up meanwhile
+    if (s.repeat !== "artist" || s.current()?.artistId !== cur.artistId || s.queue.some((it) => it.round)) return;
+    // the app and a speaker play a queue that's mixed: the artist's songs go in it as it was, and it's mixed again
+    const mixed = !!this.remote && s.shuffle;
+    if (mixed) unshuffle();
+    this.drawn = -1;
+    const now = usePlayer.getState();
+    now.set({ queue: withArtist(now.queue, now.index, songs) });
+    if (mixed) shuffleUpcoming();
+    if (this.remote) this.remote.syncUpcoming();
+  }
+
+  /** Artist repeat turned off: the songs it lined up go, but for the one that plays. */
+  private dropArtist() {
+    this.askedArtist = "";
+    const s = usePlayer.getState();
+    if (!s.queue.some((it) => it.round)) return;
+    this.drawn = -1;
+    s.set(withoutArtist(s.queue, s.index));
+    if (this.remote) this.remote.syncUpcoming();
+  }
+
   /** What comes once the queue runs out: similar songs, or the podcast's next episode. */
   private upNext(): Promise<boolean> | null {
     return this.filling ?? (this.autoplayDue() ? this.fillAutoplay() : this.episodeDue() ? this.fillEpisode() : null);
@@ -548,7 +603,7 @@ class Engine {
   private episodeDue() {
     const s = usePlayer.getState();
     const cur = s.current();
-    return this.remote !== connect && cur?.kind === "episode" && !!cur.feedId && s.repeat === "off" && s.index >= s.queue.length - 1 && this.askedNext !== cur.key;
+    return this.remote !== connect && cur?.kind === "episode" && !!cur.feedId && repeatNow(s) === "off" && s.index >= s.queue.length - 1 && this.askedNext !== cur.key;
   }
 
   private fillEpisode(): Promise<boolean> {
@@ -606,6 +661,7 @@ class Engine {
     const start = at ?? item.resume ?? 0;
     this.offset = 0;
     this.loadedKey = item.key;
+    this.aired.add(item.key);
     // the next song, loaded while the last one played, takes over without a gap
     const ahead = this.spareKey === item.key && start < 0.5 && !this.spareRefused && !this.spare.error;
     if (ahead) this.swap();
@@ -654,10 +710,19 @@ class Engine {
     const s = usePlayer.getState();
     if (s.index < 0) return [];
     if (s.shuffle && s.queue.length > 1) {
-      if (s.repeat === "all") {               // what goes round, in a random order
-        const round = order(s.queue, s.index, "all").slice(1);
+      const repeat = repeatNow(s);
+      if (repeat === "all" || repeat === "artist") {     // what goes round, in a random order, each once a round
+        const round = order(s.queue, s.index, repeat).slice(1);
         if (!round.length) return [];
-        if (!round.includes(this.drawn)) this.drawn = round[Math.floor(Math.random() * round.length)];
+        if (s.queue[round[0]].soon) return [round[0]];   // asked to play next
+        if (!round.includes(this.drawn)) {
+          let left = round.filter((i) => !this.aired.has(s.queue[i].key));
+          if (!left.length) {
+            this.aired.clear();
+            left = round;
+          }
+          this.drawn = left[Math.floor(Math.random() * left.length)];
+        }
         return [this.drawn];
       }
       if (this.drawn < 0 || this.drawn >= s.queue.length || this.drawn === s.index) {
@@ -666,7 +731,7 @@ class Engine {
       }
       return [this.drawn];
     }
-    return order(s.queue, s.index, s.repeat === "all" ? "all" : "off").slice(1, 1 + n);
+    return order(s.queue, s.index, s.repeat).slice(1, 1 + n);
   }
 
   /** The next song loads into the spare element while this one plays, and takes over the moment

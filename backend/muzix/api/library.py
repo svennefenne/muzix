@@ -331,6 +331,15 @@ def artist(artist_id: int, db: Session = Depends(get_db, scope="function"), user
             "checking": releases.checking(artist_id)}     # the page asks again until it's done
 
 
+@router.get("/artists/{artist_id}/songs")
+def artist_songs(artist_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """Everything by the artist, album by album from the oldest: what artist repeat plays."""
+    a = db.get(Artist, artist_id)
+    if a is None:
+        raise HTTPException(404, "No such artist")
+    return tracks_json(db, user, credits.songs(db, a))
+
+
 @router.get("/artists/{artist_id}/about")
 def artist_about(artist_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     """What the artist's page says about them (about.py): {text, source, url}; {checking: true} while it's looked up

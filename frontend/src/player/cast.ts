@@ -8,7 +8,7 @@
 import { api } from "../api";
 import { usePlayer, type PlayItem } from "../store/player";
 import { useUi } from "../store/ui";
-import { nextOf, order } from "./order";
+import { nextOf, order, prevOf, repeatNow } from "./order";
 
 const SDK = "https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1";
 const WINDOW = 30;     // songs handed over at a time; Cast messages have to stay small
@@ -25,7 +25,7 @@ export interface CastHooks {
 
 /** What the speaker (or the Android app) keeps of an item, enough to rebuild the queue if the page reloads. */
 export type Slim = Pick<PlayItem, "key" | "kind" | "id" | "title" | "artist" | "album" | "art" | "duration" | "src"
-  | "albumId" | "artistId" | "bookId" | "partOffset" | "feedId" | "format" | "castNative" | "auto" | "from" | "soon">;
+  | "albumId" | "artistId" | "bookId" | "partOffset" | "feedId" | "format" | "castNative" | "auto" | "from" | "soon" | "round">;
 interface Carried { muzix: Slim; offset: number }
 
 const MIME: Record<string, string> = {
@@ -35,9 +35,9 @@ const MIME: Record<string, string> = {
 
 export function slim(it: PlayItem): Slim {
   const { key, kind, id, title, artist, album, art, duration, src, albumId, artistId, bookId, partOffset, feedId, format, castNative, auto,
-          from, soon } = it;
+          from, soon, round } = it;
   return { key, kind, id, title, artist, album, art, duration, src, albumId, artistId, bookId, partOffset, feedId, format, castNative, auto,
-           from, soon };
+           from, soon, round };
 }
 
 function carried(info?: chrome.cast.media.MediaInfo | null): Carried | null {
@@ -260,12 +260,12 @@ class Caster {
    * it again, with nothing before it in its queue (syncUpcoming), page or no page. */
   private upcoming(start: number) {
     const s = usePlayer.getState();
-    return order(s.queue, start, s.repeat === "all" ? "all" : "off").slice(0, WINDOW).map((i) => s.queue[i]);
+    return order(s.queue, start, s.repeat).slice(0, WINDOW).map((i) => s.queue[i]);
   }
 
   private repeatMode() {
     const R = chrome.cast.media.RepeatMode;
-    return { off: R.OFF, all: R.ALL, one: R.SINGLE }[usePlayer.getState().repeat];
+    return { off: R.OFF, all: R.ALL, artist: R.ALL, one: R.SINGLE }[repeatNow(usePlayer.getState())];
   }
 
   /** Starts the speaker on the queue at `start`, `at` seconds in. */
@@ -306,7 +306,7 @@ class Caster {
     const s = usePlayer.getState();
     const at = m.items.findIndex((i) => i.itemId === m.currentItemId);
     // repeat on: what was played before goes from the speaker's queue too, or its repeat would start over there
-    const before = s.repeat === "all" ? m.items.slice(0, Math.max(0, at)) : [];
+    const before = this.repeatMode() === chrome.cast.media.RepeatMode.ALL ? m.items.slice(0, Math.max(0, at)) : [];
     const after = m.items.slice(at + 1);
     const want = this.upcoming(s.index).slice(1);
     if (!before.length && after.length === want.length && after.every((qi, i) => carried(qi.media)?.muzix.key === want[i].key)) return;
@@ -356,10 +356,11 @@ class Caster {
   prev(always = false) {
     const m = this.media();
     const s = usePlayer.getState();
-    if ((s.position > 4 && !always) || s.index <= 0) return this.seek(0);
+    const before = prevOf(s.queue, s.index, s.repeat);
+    if ((s.position > 4 && !always) || before === null) return this.seek(0);
     const onSpeaker = m?.items?.findIndex((i) => i.itemId === m.currentItemId) ?? -1;
     if (m && onSpeaker > 0) m.queuePrev(() => {}, () => {});
-    else this.loadQueue(s.index - 1);
+    else this.loadQueue(before);
   }
 
   seek(t: number) {

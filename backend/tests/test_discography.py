@@ -75,3 +75,13 @@ def test_an_albums_songs_say_how_often_they_were_played(band, client):
     tracks = client.get(f"/api/albums/{band['album']['First']}").json()["tracks"]
     assert [(t["title"], t["plays"]) for t in tracks] == [("Intro", 1), ("Death Drop", 3)]
     assert client.get(f"/api/albums/{band['album']['Third']}").json()["tracks"][0]["plays"] == 0
+
+
+def test_everything_by_an_artist_album_by_album(band, client):
+    got = client.get(f"/api/artists/{band['artist']}/songs").json()
+    albums = {a["id"]: (a["year"], a["title"]) for a in client.get(f"/api/artists/{band['artist']}").json()["albums"]}
+    order = [albums[t["album_id"]] for t in got]
+    assert order == sorted(order) and {t for _, t in order} == {"First", "Second", "Third"}
+    assert [t["title"] for t in got if t["album_id"] == band["album"]["First"]] == ["Intro", "Death Drop"]
+    assert all(t["artist_id"] == band["artist"] and t["stream"] for t in got)      # as the player takes them
+    assert client.get("/api/artists/999999/songs").status_code == 404

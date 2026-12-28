@@ -33,6 +33,7 @@ export interface PlayItem {
   auto?: boolean;             // added by autoplay
   from?: string;              // started together (an album, a playlist): what repeat goes round (player/order.ts)
   soon?: boolean;             // "Play next": plays after the song before it, repeat or not, once
+  round?: "own" | "more";     // artist repeat goes round it: in the queue already, or lined up with it (player/lined.ts)
   peer?: string | null;       // the server in the Library Network it's from
   foreign?: boolean;          // another device plays it from another library (player/connect.ts): only shown
 }
@@ -100,7 +101,8 @@ export function fromStation(s: Station): PlayItem {
   };
 }
 
-export type Repeat = "off" | "all" | "one";
+/** "all": what was started (an album, a playlist); "artist": everything by the artist playing (player/order.ts) */
+export type Repeat = "off" | "all" | "artist" | "one";
 
 interface PlayerState {
   queue: PlayItem[];

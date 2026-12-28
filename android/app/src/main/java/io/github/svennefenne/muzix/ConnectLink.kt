@@ -40,6 +40,11 @@ class ConnectLink(private val audio: AudioManager, private val player: () -> Pla
     var radioBuffer = 0
     /** A queue came from another device while the page was away: it's told once it's back. */
     private var changed = false
+    /** Artist repeat is on (the page's, or turned on from another device): the player's own repeat then goes round
+     * the artist's songs it was handed. */
+    var artist = false
+    /** Repeat set from another device while the page was away: it's told once it's back. */
+    private var repeat = ""
     private val beat = object : Runnable {
         override fun run() {
             if (player()?.isPlaying == true) publish()
@@ -71,6 +76,8 @@ class ConnectLink(private val audio: AudioManager, private val player: () -> Pla
             toPage(JSONObject().put("t", "queue").put("index", p.currentMediaItemIndex)
                 .put("queue", JSONArray((0 until p.mediaItemCount).map { carried(p.getMediaItemAt(it)) ?: "" })))
         }
+        if (repeat.isNotEmpty()) toPage(JSONObject().put("t", "repeat").put("mode", repeat))
+        repeat = ""
     }
 
     private fun open() {
@@ -134,7 +141,12 @@ class ConnectLink(private val audio: AudioManager, private val player: () -> Pla
             .put("playing", p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playbackState != Player.STATE_IDLE)
             .put("buffering", p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)
             .put("shuffle", false)
-            .put("repeat", when (p.repeatMode) { Player.REPEAT_MODE_ALL -> "all"; Player.REPEAT_MODE_ONE -> "one"; else -> "off" })
+            .put("repeat", when {
+                artist -> "artist"
+                p.repeatMode == Player.REPEAT_MODE_ALL -> "all"
+                p.repeatMode == Player.REPEAT_MODE_ONE -> "one"
+                else -> "off"
+            })
             .put("volume", mediaVolume())
             .put("muted", p.volume == 0f)
             .put("library", library())
@@ -189,10 +201,16 @@ class ConnectLink(private val audio: AudioManager, private val player: () -> Pla
                     audio.setStreamVolume(AudioManager.STREAM_MUSIC, (m.optDouble("volume").coerceIn(0.0, 1.0) * max).roundToInt(), 0)
                 }
             }
-            "repeat" -> p.repeatMode = when (m.optString("mode")) {
-                "all" -> Player.REPEAT_MODE_ALL
-                "one" -> Player.REPEAT_MODE_ONE
-                else -> Player.REPEAT_MODE_OFF
+            "repeat" -> {
+                repeat = m.optString("mode")
+                artist = repeat == "artist"
+                p.repeatMode = when (repeat) {
+                    "all", "artist" -> Player.REPEAT_MODE_ALL
+                    "one" -> Player.REPEAT_MODE_ONE
+                    else -> Player.REPEAT_MODE_OFF
+                }
+                m.optJSONArray("round")?.let { round(p, it) }
+                publish()
             }
             "load" -> if (ours(m)) load(p, m.optJSONArray("queue") ?: return, m.optInt("index"), m.optDouble("position", 0.0), m.optBoolean("play", true))
             "queue" -> if (ours(m)) {
@@ -209,6 +227,18 @@ class ConnectLink(private val audio: AudioManager, private val player: () -> Pla
                 p.clearMediaItems()
             }
         }
+    }
+
+    /** Artist repeat: the artist's songs in the order they go round, which the other device looked up, from the one
+     * that plays on (it may have gone on to the next meanwhile). Nothing else is left for the player's repeat to go back to. */
+    private fun round(p: Player, songs: JSONArray) {
+        val n = songs.length()
+        val key = p.currentMediaItem?.mediaId
+        val at = (0 until n).firstOrNull { songs.optJSONObject(it)?.optString("key") == key } ?: return
+        val rest = items(JSONArray((1 until n).map { songs.get((at + it) % n) }), 0, 0.0)
+        if (p.currentMediaItemIndex + 1 < p.mediaItemCount) p.removeMediaItems(p.currentMediaItemIndex + 1, p.mediaItemCount)
+        p.addMediaItems(rest)
+        if (p.currentMediaItemIndex > 0) p.removeMediaItems(0, p.currentMediaItemIndex)
     }
 
     /** A queue from another device, played here from `index`, `at` seconds in. */

@@ -208,10 +208,14 @@ class PlayerBridge(
                 if (c.playbackState == Player.STATE_IDLE) c.prepare()
                 c.play()
             }
-            "repeat" -> c.repeatMode = when (m.optString("mode")) {
-                "all" -> Player.REPEAT_MODE_ALL
-                "one" -> Player.REPEAT_MODE_ONE
-                else -> Player.REPEAT_MODE_OFF
+            "repeat" -> {
+                // artist repeat: "all" here, of the rounds of the artist's songs the page hands over
+                link.artist = m.optBoolean("artist")
+                c.repeatMode = when (m.optString("mode")) {
+                    "all" -> Player.REPEAT_MODE_ALL
+                    "one" -> Player.REPEAT_MODE_ONE
+                    else -> Player.REPEAT_MODE_OFF
+                }
             }
             // the phone's media volume, as the page (another device, through it) sets it; muted, the player is silent
             "volume" -> {

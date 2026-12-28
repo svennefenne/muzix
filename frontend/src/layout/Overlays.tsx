@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, Heart, History, ListMusic, MicVocal, Pause, Play, Plus, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, X } from "lucide-react";
+import { ChevronDown, Heart, History, ListMusic, MicVocal, Pause, Play, Plus, Shuffle, SkipBack, SkipForward, X } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, fmtNumber, fmtTime } from "../api";
@@ -20,7 +20,7 @@ import { useUi } from "../store/ui";
 import { useSwipeSongs } from "../swipeSongs";
 import { useActiveTheme } from "../theme/ThemeApplier";
 import type { AlbumDetail, Home, Playlist } from "../types";
-import { likeTip, nextTip, repeatTip, SeekBar, shuffleTip, SpokenSteps } from "./PlayerBar";
+import { likeTip, nextTip, RepeatButton, SeekBar, shuffleTip, SpokenSteps } from "./PlayerBar";
 import { toggleFullscreen } from "./TopBar";
 
 export function Footer() {
@@ -60,7 +60,13 @@ export function Footer() {
 
 export function QueueDrawer() {
   const { queueOpen, setQueueOpen, autoplay, setPref } = useUi();
-  const { queue, index } = usePlayer();
+  const queue = usePlayer((s) => s.queue);
+  const index = usePlayer((s) => s.index);
+  const artist = usePlayer((s) => s.repeat === "artist" && s.queue.some((it) => it.round));
+  // the songs artist repeat brought, under a heading of their own (mixed with the others by shuffle, none)
+  const more = queue.findIndex((it) => it.round === "more");
+  const together = queue.slice(more).findIndex((it) => it.round !== "more");
+  const heading = more >= 0 && (together < 0 || !queue.slice(more + together).some((it) => it.round === "more")) ? more : -1;
   const [drag, setDrag] = useState<number | null>(null);
   const curRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -86,8 +92,9 @@ export function QueueDrawer() {
           {it.auto && !queue[i - 1]?.auto && (it.kind === "episode"
             ? <div className="kicker q-auto-head" data-tip="The podcast's autoplay is on: its next episode, in the order its page is sorted">Autoplay · next episode</div>
             : <div className="kicker q-auto-head" data-tip="Picked by the genre tags of what you played">Autoplay · similar music</div>)}
+          {i === heading && <div className="kicker q-auto-head" data-tip="Artist repeat is on: these go again when it's turned off">Artist repeat · more by the artist</div>}
           <div ref={i === index ? curRef : undefined}
-               className={`qrow ${i === index ? "current" : ""} ${drag === i ? "dragging" : ""}`}
+               className={`qrow ${i === index ? "current" : ""} ${artist && !it.round && !it.soon && i !== index ? "waits" : ""} ${drag === i ? "dragging" : ""}`}
                draggable onDragStart={() => setDrag(i)} onDragEnd={() => setDrag(null)}
                onDragOver={(e) => e.preventDefault()}
                onDrop={() => { if (drag !== null && drag !== i) engine.move(drag, i); setDrag(null); }}
@@ -128,12 +135,7 @@ function PhoneTransport() {
     <button className={`ctl ${s.shuffle ? "on" : ""}`} aria-label="Shuffle" aria-pressed={s.shuffle} data-tip={shuffleTip(s.shuffle)}
             onClick={() => s.set({ shuffle: !s.shuffle })}><Shuffle size={22} /></button>
   );
-  const repeat = (
-    <button className={`ctl ${s.repeat !== "off" ? "on" : ""}`} aria-label={`Repeat: ${s.repeat}`} data-tip={repeatTip(s)}
-            onClick={() => s.set({ repeat: s.repeat === "off" ? "all" : s.repeat === "all" ? "one" : "off" })}>
-      {s.repeat === "one" ? <Repeat1 size={22} /> : <Repeat size={22} />}
-    </button>
-  );
+  const repeat = <RepeatButton size={22} />;
   return (
     <div className="np-phone">
       {/* an episode or audiobook has the steps and the skips either side of play; shuffle and repeat go below */}

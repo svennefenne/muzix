@@ -84,6 +84,10 @@ def test_a_songs_artist_to_go_to_and_where_artists_appear():
             assert credits.appears_on(s, s.get(Artist, artists["simon"])) == []
             assert [a.id for a in credits.appears_on(s, s.get(Artist, artists["sg"]))] == [albums["comp"]]
             assert credits.appears_on(s, s.get(Artist, artists["va"])) == []
+            # everything of theirs, the oldest album first: their own (2001), the guest spot (2005), the compilation (2010)
+            assert [t.id for t in credits.songs(s, zyx)] == [songs["own"], songs["guest"], songs["comp_zyx"]]
+            assert {t.id for t in credits.songs(s, s.get(Artist, artists["plonk"]))} == {songs["plonk_with"], songs["plonk_ft"]}
+            assert credits.songs(s, s.get(Artist, artists["simon"])) == []
     finally:
         _clean()
 

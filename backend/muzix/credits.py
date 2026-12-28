@@ -78,10 +78,10 @@ def _like(name: str) -> str:
     return name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
-def appears_on(db: Session, artist, limit: int = 60) -> list:
-    """The albums of others (Various Artists' compilations, another artist's with them as a guest) with a song
-    whose tag names this artist first, newest first."""
-    from .models import Album, Track
+def named_first(db: Session, artist) -> list[str]:
+    """The artist tags, on others' songs, that name this artist first (their songs on Various Artists'
+    compilations, theirs with a guest on another artist's album)."""
+    from .models import Track
     if norm(artist.name) in VARIOUS:
         return []
     tags = set(db.scalars(select(Track.artist).where(
@@ -93,10 +93,30 @@ def appears_on(db: Session, artist, limit: int = 60) -> list:
     maybe = {t: names(t)[0] for t in tags}
     maybe = {t: likely for t, likely in maybe.items() if me in {norm(n) for n in likely}}
     found = pages(db, (n for likely in maybe.values() for n in likely))
-    mine = [t for t, likely in maybe.items()
+    return [t for t, likely in maybe.items()
             if next((found[norm(n)] for n in likely if norm(n) in found), None) == artist.id]
+
+
+def appears_on(db: Session, artist, limit: int = 60) -> list:
+    """The albums of others (Various Artists' compilations, another artist's with them as a guest) with a song
+    whose tag names this artist first, newest first."""
+    from .models import Album, Track
+    mine = named_first(db, artist)
     if not mine:
         return []
     ids = set(db.scalars(select(Track.album_id).where(Track.artist.in_(mine)).distinct()))
     return list(db.scalars(select(Album).where(Album.id.in_(ids), or_(Album.artist_id != artist.id, Album.artist_id.is_(None)))
                            .order_by(Album.year.desc(), func.lower(Album.title)).limit(limit)))
+
+
+def songs(db: Session, artist, limit: int = 2000) -> list:
+    """Everything by this artist, as its songs are credited (credit()): on their own albums and on others', album by
+    album, the oldest first. What artist repeat goes round (frontend/src/player/order.ts)."""
+    from .models import Album, Track
+    rows = list(db.scalars(select(Track).outerjoin(Album, Album.id == Track.album_id)
+                           .where(or_(Track.artist_id == artist.id, Track.artist.in_(named_first(db, artist))))
+                           .order_by(func.coalesce(Album.year, Track.year, 0), func.lower(func.coalesce(Album.title, Track.album)),
+                                     Track.album_id, Track.disc_no, Track.track_no, Track.subsong, func.lower(Track.title), Track.id)
+                           .limit(limit)))
+    whose = credit(db, rows)
+    return [t for t in rows if whose[t.id] == artist.id]

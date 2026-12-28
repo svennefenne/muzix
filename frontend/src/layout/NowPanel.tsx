@@ -13,6 +13,7 @@ import { linkData } from "../chat/store";
 import { playingTarget, ShareButton } from "../components/Share";
 import { Art } from "../components/ui";
 import { engine } from "../player/engine";
+import { order } from "../player/order";
 import { usePlayer, type PlayItem } from "../store/player";
 import { useUi } from "../store/ui";
 import { useActiveTheme } from "../theme/ThemeApplier";
@@ -59,7 +60,8 @@ export function NowPanel() {
   const showHistory = useStationHistory((s) => s.show);
   const [liked, setLiked] = useState<Record<string, boolean>>({});
   const cur = index >= 0 ? queue[index] : null;
-  const next = queue.slice(index + 1, index + 6);
+  const repeat = usePlayer((s) => s.repeat);
+  const next = order(queue, index, repeat).slice(1, 6);        // with repeat on, what goes round
   const isLiked = cur ? liked[cur.key] ?? !!cur.liked : false;
   const share = live ? null : playingTarget(cur);
 
@@ -112,8 +114,8 @@ export function NowPanel() {
               <h3>Next in queue</h3>
               <button className="np-link" onClick={() => setQueueOpen(true)}><ListMusic size={14} /> Open queue</button>
             </div>
-            {next.length ? next.map((it, i) => (
-              <button key={it.key + i} className="np-qrow" data-tip={`Play now: ${it.title}`} onClick={() => engine.jump(index + 1 + i)}>
+            {next.length ? next.map((i) => [queue[i], i] as const).map(([it, i]) => (
+              <button key={it.key + i} className="np-qrow" data-tip={`Play now: ${it.title}`} onClick={() => engine.jump(i)}>
                 <Art src={it.art} name={it.album || it.title} size={96} peer={it.peer} />
                 <span className="np-qtext"><span className="ellipsis">{it.title}</span><small className="ellipsis">{it.artist}</small></span>
                 <small className="np-qdur">{it.duration ? fmtTime(it.duration) : ""}</small>

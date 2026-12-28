@@ -748,6 +748,7 @@ a.tag:hover { color: var(--text); border-color: var(--primary); }
 .qrow:hover { background: var(--surface-3); }
 .qrow.current { background: color-mix(in srgb, var(--primary) 16%, transparent); }
 .qrow .art { width: 40px; border-radius: 4px; box-shadow: none; }
+.qrow.waits { opacity: .5; }     /* another artist's, with artist repeat on: plays once it's off */
 .qrow.dragging { opacity: .4; }
 .q-auto-head { margin: 14px 8px 6px; }
 .q-autoplay { display: flex; gap: 12px; align-items: flex-start; margin: 14px 8px 0; padding: 12px; border-top: 1px solid var(--border); font-size: 13px; }

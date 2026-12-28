@@ -3,8 +3,8 @@
 // Run with `npm test`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { withoutLined } from "../src/player/lined.ts";
-import { handover, loopName, nextOf, order } from "../src/player/order.ts";
+import { withArtist, withoutArtist, withoutLined } from "../src/player/lined.ts";
+import { handover, hasNext, loopName, nextOf, order, prevOf, repeatNow } from "../src/player/order.ts";
 import type { PlayItem } from "../src/store/player.ts";
 
 const song = (title: string, auto = false): PlayItem =>
@@ -71,4 +71,69 @@ test("the app is handed round after round of the album, from the song that plays
   assert.deepEqual(titles(handover(queue, 1, "all", 9).map((i) => queue[i])), ["2", "Asked", "3", "1", "2", "3", "1", "2", "3"]);
   assert.deepEqual(titles(handover(queue, 1, "off", 9).map((i) => queue[i])), ["2", "Asked", "3", "Added"]);
   assert.deepEqual(handover(queue, 1, "one", 3), [1, 2, 3]);       // repeat one: the app repeats the song itself
+});
+
+// Artist repeat (2026-12-28): everything by the artist playing goes round.
+
+const by = (artistId: number, ...names: string[]) => names.map((t): PlayItem => ({ ...song(t), artistId }));
+/** The artist's songs as the library has them: three albums, two songs each. */
+const discography = by(1, "A1", "A2", "B1", "B2", "C1", "C2");
+const played = (q: PlayItem[], i: number, n = 99) => titles(order(q, i, "artist").map((j) => q[j]).slice(0, n));
+
+test("artist repeat: the album goes on, then the albums after it, those before, and round again", () => {
+  const album = by(1, "B1", "B2").map((it) => ({ ...it, from: "album" }));
+  const queue = withArtist(album, 0, discography);
+  assert.deepEqual(titles(queue), ["B1", "B2", "C1", "C2", "A1", "A2"]);
+  assert.deepEqual(played(queue, 0), ["B1", "B2", "C1", "C2", "A1", "A2"]);
+  assert.equal(nextOf(queue, 5, "artist"), 0);
+  assert.equal(repeatNow({ queue, index: 0, repeat: "artist" }), "artist");
+});
+
+test("artist repeat in a playlist: other artists' songs wait, and the queue is as it was once it's off", () => {
+  const list = [...by(2, "x"), ...by(1, "A2"), ...by(3, "y"), ...by(1, "C1"), song("nobody's")].map((it) => ({ ...it, from: "list" }));
+  const queue = withArtist(list, 1, discography);
+  assert.deepEqual(titles(queue), ["x", "A2", "B1", "B2", "C2", "A1", "y", "C1", "nobody's"]);
+  assert.deepEqual(played(queue, 1), ["A2", "B1", "B2", "C2", "A1", "C1"]);
+  assert.equal(prevOf(queue, 7, "artist"), 5);          // not y
+  assert.equal(prevOf(queue, 1, "artist"), null);       // not x
+  assert.equal(prevOf(queue, 7, "off"), 6);
+  const off = withoutArtist(queue, 7);
+  assert.deepEqual([titles(off.queue), off.index], [["x", "A2", "y", "C1", "nobody's"], 3]);
+  const later = withoutArtist(queue, 3);                // one that came with it plays: it stays till it's done
+  assert.deepEqual([titles(later.queue), later.index], [["x", "A2", "B2", "y", "C1", "nobody's"], 2]);
+  assert.ok(off.queue.every((it) => !it.round && it.from === "list"));
+});
+
+test("artist repeat: a song asked to play next plays once, whoever's it is, and the artist goes on", () => {
+  const queue = withArtist([...by(1, "A1"), { ...by(2, "Asked")[0], soon: true }], 0, discography);
+  assert.deepEqual(played(queue, 0, 3), ["A1", "Asked", "A2"]);
+  const heard = queue.map((it) => ({ ...it, soon: false }));
+  assert.deepEqual(played(heard, 1), ["Asked", "A2", "B1", "B2", "C1", "C2", "A1"]);     // its own artist doesn't take over
+  assert.deepEqual(played(heard, 6, 2), ["C2", "A1"]);
+});
+
+test("until the artist's songs are lined up, the ones in the queue go round; a song in it twice, once", () => {
+  const queue = [...by(1, "A1"), ...by(2, "x"), ...by(1, "A2")];
+  assert.deepEqual(played(queue, 0), ["A1", "A2"]);
+  const twice = withArtist([...by(1, "A1", "A2", "A1")], 2, discography.slice(0, 2));
+  assert.deepEqual(twice.map((it) => it.round), [undefined, "own", "own"]);              // the one that plays
+});
+
+test("artist repeat is off for what has no artist here: a podcast goes on to its next episode", () => {
+  const queue = [episode("Ep 1", 7), episode("Ep 2", 7)];
+  assert.equal(repeatNow({ queue, index: 1, repeat: "artist" }), "off");
+  assert.equal(nextOf(queue, 1, "artist"), null);
+  assert.equal(nextOf(queue, 0, "artist"), 1);
+});
+
+test("the app is handed round after round of the artist's songs", () => {
+  const queue = withArtist([...by(1, "A2"), ...by(2, "x")], 0, discography.slice(0, 3));
+  assert.deepEqual(titles(handover(queue, 0, "artist", 7).map((i) => queue[i])), ["A2", "B1", "A1", "A2", "B1", "A1", "A2"]);
+});
+
+test("one song by the artist: it plays over and over, and there's a next", () => {
+  const queue = withArtist([...by(1, "A1"), ...by(2, "x")], 0, discography.slice(0, 1));
+  assert.equal(nextOf(queue, 0, "artist"), 0);
+  assert.ok(hasNext({ queue, index: 0, shuffle: false, repeat: "artist" }));
+  assert.ok(!hasNext({ queue, index: 1, shuffle: false, repeat: "off" }));
 });

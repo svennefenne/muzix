@@ -15,12 +15,13 @@ import { CastButton, CastNote, usePlaysElsewhere } from "../components/CastButto
 import { Art, NewDot, SwitchLook } from "../components/ui";
 import { appPlayer, useShell } from "../player/app";
 import { engine } from "../player/engine";
+import { hasNext as canNext } from "../player/order";
 import { useSearchHere } from "../search/here";
 import { usePlayer } from "../store/player";
 import { useShown } from "../modules";
 import { useUi } from "../store/ui";
 import { useSwipeSongs } from "../swipeSongs";
-import { hasNext as canNext, SpokenSteps } from "./PlayerBar";
+import { SpokenSteps } from "./PlayerBar";
 import { Avatar } from "../components/Avatar";
 
 const MORE = [

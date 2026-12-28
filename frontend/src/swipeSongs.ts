@@ -12,6 +12,7 @@
 
 import { useEffect, useRef, type RefObject } from "react";
 import { engine } from "./player/engine";
+import { hasNext, prevOf } from "./player/order";
 import { usePlayer } from "./store/player";
 
 type Ref = RefObject<HTMLElement | null>;
@@ -32,7 +33,7 @@ export function useSwipeSongs(box: Ref, on: boolean, slide?: Ref, desk = false) 
     // 1: the next song, -1: the one before
     const room = (dir: number) => {
       const s = usePlayer.getState();
-      return dir > 0 ? s.index < s.queue.length - 1 || s.repeat === "all" || (s.shuffle && s.queue.length > 1) : s.index > 0;
+      return dir > 0 ? hasNext(s) : prevOf(s.queue, s.index, s.repeat) !== null;
     };
     const look = (x: number) => ({
       transform: `translateX(${x}px)`,
