@@ -35,7 +35,7 @@ export function RepeatButton({ size }: { size: number }) {
   const Icon = { off: Repeat, all: Repeat, artist: RepeatArtist, one: Repeat1 }[now];
   return (
     <button className={`ctl ${now !== "off" ? "on" : ""}`} aria-label={`Repeat: ${now}`} data-tip={tip} onClick={() => s.set({ repeat: next[now] })}>
-      <Icon size={size} />
+      <Icon size={now === "artist" ? size + 2 : size} />
     </button>
   );
 }

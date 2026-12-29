@@ -91,17 +91,18 @@ export function Skip15({ forward, size = 24 }: { forward?: boolean; size?: numbe
   );
 }
 
-/** Artist repeat: lucide's Repeat with a person in it, as its Repeat1 has a 1. */
+/** Artist repeat: lucide's Repeat with a person in front of it, large enough to be told from the 1 of its Repeat1
+ * in the player bar. */
 export function RepeatArtist({ size = 24 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="m17 2 4 4-4 4" />
-      <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
-      <path d="m7 22-4-4 4-4" />
-      <path d="M21 13v1a4 4 0 0 1-4 4H3" />
-      <circle cx="12" cy="10.2" r="1.7" fill="currentColor" stroke="none" />
-      <path d="M8.9 15.3a3.1 2.7 0 0 1 6.2 0z" fill="currentColor" stroke="none" />
+      <path d="m17 1 4 4-4 4" />
+      <path d="M3 10V9a4 4 0 0 1 4-4h14" />
+      <path d="m7 21-4-4 4-4" />
+      <path d="M9 17H3" />
+      <circle cx="17" cy="14.3" r="2.8" fill="currentColor" stroke="none" />
+      <path d="M11.5 23.5a5.5 5.2 0 0 1 11 0z" fill="currentColor" stroke="none" />
     </svg>
   );
 }
