@@ -1,11 +1,12 @@
 /** Casting to Google Cast speakers (Chromecast Audio, Nest and Home speakers, speaker
- * groups). Audio only, through Google's Default Media Receiver, so nothing needs
- * registering and no picture is ever sent. While a session runs the speaker holds the
+ * groups) and screens (Nest Hub, Chromecast on a TV), through Google's Default Media
+ * Receiver, so nothing needs registering. A speaker gets audio and words, a screen the
+ * cover too. While a session runs the speaker holds the
  * next stretch of the queue and plays it straight from Muzix with signed links, so it
  * carries on when the phone sleeps; the engine hands its controls to this module, and
  * the speaker's state is mirrored back into the player store. */
 
-import { api } from "../api";
+import { api, sized } from "../api";
 import { usePlayer, type PlayItem } from "../store/player";
 import { useUi } from "../store/ui";
 import { nextOf, order, prevOf, repeatNow } from "./order";
@@ -65,6 +66,14 @@ export function castUrl(it: PlayItem, token: string, from = 0) {
 
 export function castMime(it: PlayItem) {
   return it.kind === "track" || it.kind === "online" ? MIME[it.format || ""] || "audio/flac" : "audio/mpeg";
+}
+
+/** The picture a screen shows with it: the cover, or for an album without one, its artist's. */
+export function castArt(it: PlayItem) {
+  if (!it.art) return "";
+  const u = new URL(sized(it.art, 600), location.origin);
+  if (it.kind === "track") u.searchParams.set("artist", "true");
+  return u.toString();
 }
 
 /** A player that plays the queue in order (a speaker, the app) shuffles by playing a shuffled queue. */
@@ -185,6 +194,14 @@ class Caster {
     return this.session()?.getMediaSession() ?? null;
   }
 
+  /** Whether it can show a picture: it has a screen, or is a group (one of its speakers may have). One that
+   * doesn't say gets it too: a speaker without a screen never fetches it. */
+  private screen() {
+    const can = this.session()?.getCastDevice().capabilities;
+    const C = chrome.cast.Capability;
+    return !can?.length || can.includes(C.VIDEO_OUT) || can.includes(C.MULTIZONE_GROUP);
+  }
+
   private setState(cs: cast.framework.CastState) {
     const map: Record<string, CastState> = {
       NO_DEVICES_AVAILABLE: "unavailable", NOT_CONNECTED: "available", CONNECTING: "connecting", CONNECTED: "connected",
@@ -234,17 +251,20 @@ class Caster {
     const info = new chrome.cast.media.MediaInfo(castUrl(it, token, from), castMime(it));
     info.streamType = live ? chrome.cast.media.StreamType.LIVE : chrome.cast.media.StreamType.BUFFERED;
     if (it.duration && !from) info.duration = it.duration;
-    // words only: the speaker never gets a picture
+    const art = this.screen() ? castArt(it) : "";
+    const images = art ? [new chrome.cast.Image(art)] : [];
     if (live) {
       const md = new chrome.cast.media.GenericMediaMetadata();
       md.title = it.title;
       md.subtitle = it.artist;
+      md.images = images;
       info.metadata = md;
     } else {
       const md = new chrome.cast.media.MusicTrackMediaMetadata();
       md.title = it.title;
       md.artist = it.artist;
       md.albumName = it.album || "";
+      md.images = images;
       info.metadata = md;
     }
     info.customData = { muzix: slim(it), offset: from } satisfies Carried;

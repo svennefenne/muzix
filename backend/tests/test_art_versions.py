@@ -1,9 +1,12 @@
 """A changed picture gets a new address everywhere it's shown, so browsers don't keep the old one."""
 import io
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from PIL import Image
 
 from muzix import art, db, manage, serial
+from muzix.api import library
 from muzix.models import Album, Artist, Root, Track
 
 
@@ -55,3 +58,35 @@ def test_a_new_picture_gets_a_new_address_and_keeps_it():
 
     art._versions = None           # as after a restart
     assert shown() == after
+
+
+def test_a_cast_screen_gets_the_artist_for_an_album_without_a_cover(tmp_path):
+    """A Nest Hub fetches the picture itself, with no login; an album page still says there's no cover."""
+    app = FastAPI()
+    app.include_router(library.router)
+    c = TestClient(app)
+    with db.session() as s:
+        pictured, plain = Artist(name="Cast Pictured"), Artist(name="Cast Plain")
+        s.add_all([pictured, plain])
+        s.flush()
+        cover = tmp_path / "cover.png"
+        cover.write_bytes(_png("green"))
+        made = [Album(title=t, artist_name=a.name, artist_id=a.id, folder=f"/cast/{t}", key=f"cast-{t}", art=p)
+                for t, a, p in (("covered", pictured, str(cover)), ("bare", pictured, ""), ("theirs", plain, str(cover)), ("nothing", plain, ""))]
+        s.add_all(made)
+        s.flush()
+        ids, pid = {a.title: a.id for a in made}, pictured.id
+    manage.set_cover("artist", pid, _png("red"))
+
+    def shown(title, query=""):
+        r = c.get(f"/api/art/album/{ids[title]}?s=600{query}")
+        return Image.open(io.BytesIO(r.content)).convert("RGB").getpixel((20, 20)) if r.status_code == 200 else r.status_code
+
+    def near(got, want):
+        return isinstance(got, tuple) and all(abs(a - b) < 12 for a, b in zip(got, want))
+
+    assert near(shown("covered", "&artist=true"), (0, 128, 0))         # its cover, when it has one
+    assert near(shown("bare", "&artist=true"), (255, 0, 0))            # else the artist
+    assert shown("bare") == 404
+    assert shown("nothing", "&artist=true") == 404                     # never another album's cover
+    assert c.get("/api/art/album/99999999?artist=true").status_code == 404

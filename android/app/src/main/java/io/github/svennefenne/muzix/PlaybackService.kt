@@ -26,6 +26,8 @@ import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.android.gms.cast.CastDevice
+import com.google.android.gms.cast.framework.CastContext
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
@@ -86,7 +88,7 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)   // the screen off doesn't stop the download
             .build()
         // the queue moves to a Google Cast speaker and back (the Cast button, or the notification's output switcher)
-        val speaker = RemoteCastPlayer.Builder(this).setMediaItemConverter(CastItems()).build()
+        val speaker = RemoteCastPlayer.Builder(this).setMediaItemConverter(CastItems(::castScreen)).build()
         val player = CastPlayer.Builder(this).setLocalPlayer(local).setRemotePlayer(speaker).build()
         precache = Precache(this, local, cache, writing).also { it.start() }
         progress = Progress(player).also { it.start() }
@@ -109,6 +111,13 @@ class PlaybackService : MediaSessionService() {
             setSmallIcon(R.drawable.ic_stat_muzix)
         })
     }
+
+    /** Whether what it casts to can show a picture: it has a screen, or is a group (one of its speakers may have).
+     * One that can't be asked gets it too: a speaker without a screen never fetches it. */
+    private fun castScreen(): Boolean = runCatching {
+        val device = CastContext.getSharedInstance(this).sessionManager.currentCastSession?.castDevice ?: return true
+        device.hasCapability(CastDevice.CAPABILITY_VIDEO_OUT) || device.hasCapability(CastDevice.CAPABILITY_MULTIZONE_GROUP)
+    }.getOrDefault(true)
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 

@@ -89,7 +89,7 @@ class _Speaker(player.QObject):
     def __init__(self):
         super().__init__()
         self.active, self.name, self.did, self.at = False, "Kitchen", [], 0.0
-        self.level, self.muted = 0.3, False
+        self.level, self.muted, self.pictures = 0.3, False, []
 
     def connect(self, uuid, then):
         self.active = True
@@ -101,6 +101,7 @@ class _Speaker(player.QObject):
 
     def load(self, url, mime, it, at, play, live):
         self.did.append(("load", url, round(at, 1) > 0, play))
+        self.pictures.append(it["art"])
         self.at = 0.0
 
     def __getattr__(self, name):        # play, pause, seek, volume, stop_media, _tell, stop
@@ -122,6 +123,8 @@ def test_a_speaker_takes_the_queue_and_gives_it_back(tmp_path, monkeypatch):
     p = player.Player(lambda url: {}, for_speaker=lambda url: url.replace("http://127.0.0.1:1", "https://muzix.example.com"))
     items = [{"key": k, "url": f"file://{tmp_path}/{k}.wav", "cast": f"http://127.0.0.1:1/api/stream/{k}?q=cast&ct=t",
               "castMime": "audio/flac", "title": k, "duration": 3} for k in ("a", "b")]
+    items[0].update(art="http://127.0.0.1:1/api/art/album/1?s=600", castArt="http://127.0.0.1:1/api/art/album/1?s=600&artist=true")
+    items[1].update(art="http://127.0.0.1:1/api/art/album/2?s=600")         # from a page older than the app
     p.handle(json.dumps({"t": "load", "index": 0, "position": 0, "play": True, "items": items}))
     _until(app, lambda: p.position() > 0.5)
     p.cast_to("kitchen")                    # where it plays here, on the speaker's own address
@@ -133,6 +136,8 @@ def test_a_speaker_takes_the_queue_and_gives_it_back(tmp_path, monkeypatch):
     p.handle(json.dumps({"t": "play"}))
     speaker.finished.emit()                 # the song ended there: the next one, there
     assert speaker.did[-1][:2] == ("load", "https://muzix.example.com/api/stream/b?q=cast&ct=t")
+    # what a screen shows, on the speaker's own address too
+    assert speaker.pictures == ["https://muzix.example.com/api/art/album/1?s=600&artist=true", "https://muzix.example.com/api/art/album/2?s=600"]
     speaker.at = 1.2
     p.stop_casting()                        # back here, from where the speaker was
     _until(app, lambda: p.position() > 1.4)

@@ -141,7 +141,7 @@ class LocalServer(private val context: Context, private val api: LocalApi, port:
         return "http://$ip:${srv.listeningPort}"
     }
 
-    /** What a speaker may have: the audio, by its signed links (the account's episodes and stations passed on
+    /** What a speaker may have: the audio and covers, by their signed links (the account's episodes and stations passed on
      * to the server with the app's login), nothing else of the library. */
     private fun speaker(s: IHTTPSession): Response {
         val path = s.uri
@@ -250,7 +250,7 @@ class LocalServer(private val context: Context, private val api: LocalApi, port:
         const val HEADER = "x-muzix-local"
         /** The signature in a Cast speaker's links to this library (GET /api/cast/token, LocalApi): new for each run. */
         val CAST_TOKEN: String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(18).also { SecureRandom().nextBytes(it) })
-        private val SPEAKER = Regex("/api/(stream/\\d+|podcasts/episodes/\\d+/stream|radio/play)")
+        private val SPEAKER = Regex("/api/(stream/\\d+|podcasts/episodes/\\d+/stream|radio/play|art/(album|artist)/\\d+)")
 
         /** A link for a Cast speaker: one to this library (127.0.0.1, which the speaker can't reach) on the
          * phone's address on the wifi; any other as it is. */
@@ -260,6 +260,10 @@ class LocalServer(private val context: Context, private val api: LocalApi, port:
             val lan = srv.forSpeakers().ifEmpty { return url }
             return lan + url.substring(srv.origin.length)
         }
+
+        /** A picture's link for a Cast screen: one of this library's signed, as its songs' are. */
+        fun speakerPicture(url: String): String =
+            speakerLink(url).let { if (it == url) it else "$it${if ('?' in it) '&' else '?'}ct=$CAST_TOKEN" }
         // the account's, on the server, even while the library is this phone's (docs/app-plan.md)
         val ACCOUNT = arrayOf("/api/podcasts", "/api/radio", "/api/me/devices", "/api/schemes", "/api/me/avatar", "/api/avatars/", "/api/android")
         private val WEB_TYPES = mapOf("html" to "text/html", "js" to "text/javascript", "css" to "text/css", "svg" to "image/svg+xml",

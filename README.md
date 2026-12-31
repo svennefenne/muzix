@@ -108,9 +108,10 @@ shared with the others on your server if you like.
   timestamps (12:34) play from there.
 - **Internet radio**: tens of thousands of stations from radio-browser.info,
   saved stations, live "now playing" titles.
-- **Cast to speakers**: send the queue to a Chromecast Audio, Nest or Home
-  speaker or a speaker group (audio only). The speaker streams straight from
-  Muzix, lossless where it can, and keeps going when your phone sleeps.
+- **Cast to speakers and screens**: send the queue to a Chromecast Audio, Nest
+  or Home speaker or a speaker group. The speaker streams straight from Muzix,
+  lossless where it can, and keeps going when your phone sleeps. One with a
+  screen (a Nest Hub, a Chromecast on a TV) shows the cover too.
 - **Admin page**: library folders with a folder browser, scans and jobs with
   logs, users, and every setting with an explanation.
 - **Limits per user** (Admin → Users → Limits): music someone shouldn't come

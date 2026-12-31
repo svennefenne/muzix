@@ -695,7 +695,7 @@ class Player(QObject):
             at, self.start_at = self.start_at, 0.0
             live = bool(it.get("live"))
             self.caster.load(self.for_speaker(it.get("cast") or it["url"]), it.get("castMime") or "audio/flac",
-                             dict(it, art=self.for_speaker(it.get("art") or "")), at, play, live)
+                             dict(it, art=self.for_speaker(it.get("castArt") or it.get("art") or "")), at, play, live)
             self._item()
             return self._state()
         self.bin.set_property("uri", self._uri(index))

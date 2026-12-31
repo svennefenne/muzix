@@ -6,13 +6,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaQueueItem
+import com.google.android.gms.common.images.WebImage
 import androidx.media3.cast.MediaItemConverter
 import org.json.JSONObject
 import com.google.android.gms.cast.MediaMetadata as CastMetadata
 
 /**
  * Queue entries as the page describes them (frontend/src/player/app.ts):
- * {key, url, title, artist, album, art, duration, offset, resume, muzix, cast, castMime, live},
+ * {key, url, title, artist, album, art, duration, offset, resume, muzix, cast, castMime, castArt, live},
  * turned into the players' MediaItems. The page's own description travels along, so a
  * speaker can be given its version of the entry.
  */
@@ -48,11 +49,12 @@ object Items {
 
 /**
  * What a Cast speaker gets of an entry: its signed link (the speaker has no login cookie), the
- * type of what it will receive, and words only: title, artist and album, never a picture.
+ * type of what it will receive, and title, artist and album; one with a screen (`screen`: a Nest
+ * Hub, a TV) also the cover, or the artist's picture for an album without one.
  * The custom data is shaped like the web player's (frontend/src/player/cast.ts), so Muzix in a
  * browser can pick up the speaker's queue too.
  */
-class CastItems : MediaItemConverter {
+class CastItems(private val screen: () -> Boolean) : MediaItemConverter {
     override fun toMediaQueueItem(mediaItem: MediaItem): MediaQueueItem {
         val o = Items.json(mediaItem)
         val live = o.optBoolean("live")
@@ -60,6 +62,8 @@ class CastItems : MediaItemConverter {
             putString(CastMetadata.KEY_TITLE, o.optString("title"))
             putString(if (live) CastMetadata.KEY_SUBTITLE else CastMetadata.KEY_ARTIST, o.optString("artist"))
             if (!live && o.optString("album").isNotEmpty()) putString(CastMetadata.KEY_ALBUM_TITLE, o.optString("album"))
+            val art = o.optString("castArt").ifEmpty { o.optString("art") }
+            if (art.isNotEmpty() && screen()) addImage(WebImage(Uri.parse(LocalServer.speakerPicture(art))))
         }
         val offset = o.optDouble("offset", 0.0)
         val carried = JSONObject().put("offset", offset).put("app", o)

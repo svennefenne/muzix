@@ -10,7 +10,7 @@ import { type Collection, type Downloaded, useDownloads } from "../downloads";
 import { report } from "../components/ErrorBoundary";
 import { usePlayer, type PlayItem, type Repeat } from "../store/player";
 import { useUi } from "../store/ui";
-import { type CastHooks, type CastState, type Slim, castLink, castMime, castUrl, shuffleUpcoming, slim, unshuffle } from "./cast";
+import { type CastHooks, type CastState, type Slim, castArt, castLink, castMime, castUrl, shuffleUpcoming, slim, unshuffle } from "./cast";
 import { handover, nextOf, prevOf, repeatNow } from "./order";
 
 interface Bridge {
@@ -249,7 +249,7 @@ class AppPlayer {
     return {
       key: it.key, url: this.url(it, from), title: it.title, artist: it.artist, album: it.album || "", art,
       duration: it.kind === "radio" ? 0 : it.duration, offset: from, resume: it.resume ?? 0, muzix: JSON.stringify(slim(it)),
-      cast: castUrl(it, token, from), castMime: castMime(it), live: it.kind === "radio",
+      cast: castUrl(it, token, from), castMime: castMime(it), castArt: castArt(it), live: it.kind === "radio",
     };
   }
 

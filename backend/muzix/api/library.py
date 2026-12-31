@@ -747,10 +747,14 @@ def _resolved(ref: str, db: Session):
 
 @router.get("/art/album/{album_id}")
 def album_art(album_id: int, s: int = 300, db: Session = Depends(get_db_with_copies, scope="function"),
-              user: User | None = Depends(optional_user)):
+              user: User | None = Depends(optional_user), artist: bool = False):
+    """The album's cover. `artist`: without one, the picture of its artist (what a Cast screen shows)."""
     a = db.get(Album, album_id)
-    if a is None or not a.art:
+    if a is None:
         return Response(status_code=404)
+    if not a.art:
+        by = db.get(Artist, a.artist_id) if artist and a.artist_id else None
+        return (_artist_picture(by, s, db) if by else None) or Response(status_code=404)
     if a.art.startswith(mirror.ROOT):           # another server's (the Library Network)
         ref = a.art
         db.close()
@@ -760,12 +764,8 @@ def album_art(album_id: int, s: int = 300, db: Session = Depends(get_db_with_cop
     return _send(data, ident, s)
 
 
-@router.get("/art/artist/{artist_id}")
-def artist_art(artist_id: int, s: int = 300, db: Session = Depends(get_db_with_copies, scope="function"),
-               user: User | None = Depends(optional_user)):
-    a = db.get(Artist, artist_id)
-    if a is None:
-        return Response(status_code=404)
+def _artist_picture(a: Artist, s: int, db: Session):
+    """The artist's own picture, if there is one."""
     if a.image.startswith(mirror.ROOT):
         ref = a.image
         db.close()
@@ -773,6 +773,17 @@ def artist_art(artist_id: int, s: int = 300, db: Session = Depends(get_db_with_c
     if a.image and os.path.exists(a.image):
         data, ident = art.source_bytes(a.image)
         return _send(data, ident, s)
+    return None
+
+
+@router.get("/art/artist/{artist_id}")
+def artist_art(artist_id: int, s: int = 300, db: Session = Depends(get_db_with_copies, scope="function"),
+               user: User | None = Depends(optional_user)):
+    a = db.get(Artist, artist_id)
+    if a is None:
+        return Response(status_code=404)
+    if own := _artist_picture(a, s, db):
+        return own
     alb = db.scalar(select(Album).where(Album.artist_id == artist_id, Album.art != "")
                     .order_by(Album.year).limit(1))
     if alb is None:
